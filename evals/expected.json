@@ -13,6 +13,70 @@
     "no-focus-indicator",
     "no-skip-link",
     "placeholder-only-label",
-    "video-no-captions-track"
-  ]
+    "video-no-captions-track",
+    "text-spacing-clipping",
+    "reading-level"
+  ],
+  "crawl": {
+    "mustScan": [
+      "/www-page.html",
+      "/sitemap-only.html",
+      "/clipped.html",
+      "/short.html",
+      "/long.html",
+      "/map.html",
+      "/focus.html",
+      "/docs/guide.html"
+    ],
+    "mustScanOnce": [
+      "/search.html"
+    ],
+    "mustNotScanOtherSites": true
+  },
+  "thirdParty": {
+    "mustBeInThirdParty": [
+      "axe:aria-command-name",
+      "axe:aria-dialog-name"
+    ],
+    "mustNotBeInMain": [
+      "axe:aria-command-name",
+      "axe:aria-dialog-name"
+    ]
+  },
+  "evidence": {
+    "customIdsNeedingElements": [
+      "generic-link-text",
+      "reflow-320",
+      "no-focus-indicator",
+      "no-skip-link",
+      "placeholder-only-label",
+      "video-no-captions-track",
+      "text-spacing-clipping",
+      "reading-level"
+    ]
+  },
+  "textSpacing": {
+    "page": "/clipped.html",
+    "mustContainSelectorPart": "hours",
+    "mustNotContainSelectorPart": "already"
+  },
+  "readingLevel": {
+    "scoredPage": "/long.html",
+    "minWords": 300,
+    "unscoredPages": [
+      "/short.html",
+      "/about.html"
+    ]
+  },
+  "focus": {
+    "page": "/focus.html",
+    "mustFlag": [
+      "#nofocus"
+    ],
+    "mustNotFlag": [
+      "#hasfocus",
+      "#bgfocus",
+      "#parentfocus"
+    ]
+  }
 }

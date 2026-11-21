@@ -1,37 +1,160 @@
 // Runs the audit against the deliberately broken site and checks the known issues are found.
+// Also checks crawling (www links, query-string duplicates, sitemap, URL list), evidence,
+// third-party separation and the reading-level rules.
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { classifyLink, pageKey, parseRobots, parseSitemap, parseUrlList, roundRobinBySection, sectionOf, siteKey } from '../scanners/crawl.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'broken-site');
+const TYPES = { '.xml': 'application/xml', '.html': 'text/html' };
+let port = 0;
+// "localhost" and "www.localhost" are the same machine but different origins: a stand-in for a site that uses both
+const ORIGIN = () => `http://localhost:${port}`;
+const WWW_ORIGIN = () => `http://www.localhost:${port}`;
 const server = http.createServer(async (req, res) => {
   const p = req.url === '/' ? '/index.html' : req.url.split('?')[0];
   try {
-    const body = await fs.readFile(path.join(root, p));
-    res.writeHead(200, { 'content-type': 'text/html' });
+    let body = (await fs.readFile(path.join(root, p))).toString();
+    body = body.replaceAll('__WWW_ORIGIN__', WWW_ORIGIN()).replaceAll('__ORIGIN__', ORIGIN());
+    res.writeHead(200, { 'content-type': TYPES[path.extname(p)] || 'text/html' });
     res.end(body);
   } catch { res.writeHead(404); res.end('nope'); }
 });
-await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const url = `http://127.0.0.1:${server.address().port}/`;
-const out = path.join(here, '..', 'out-eval');
-const code = await new Promise((resolve) => {
-  const child = spawn('node', [path.join(here, '..', 'scanners', 'audit.mjs'), url, '--out', out, '--max-pages', '5', '--delay', '0'],
+await new Promise((r) => server.listen(0, r)); // all interfaces, so both localhost names work
+port = server.address().port;
+
+const run = (extra, out) => new Promise((resolve) => {
+  const child = spawn('node', [path.join(here, '..', 'scanners', 'audit.mjs'), ...extra, '--out', out, '--delay', '0'],
     { stdio: 'inherit', env: process.env });
   child.on('exit', resolve);
 });
+const outCrawl = path.join(here, '..', 'out-eval');
+const outKeep = path.join(here, '..', 'out-eval-keepquery');
+const outOrder = path.join(here, '..', 'out-eval-order');
+const outList = path.join(here, '..', 'out-eval-urls');
+const listFile = path.join(here, '..', 'out-eval-urls.txt');
+await fs.writeFile(listFile, `# explicit list\n${ORIGIN()}/short.html\n\n${ORIGIN()}/search.html?q=a\n${ORIGIN()}/search.html?q=b\n`);
+
+let code = await run([ORIGIN() + '/', '--sitemap', '--max-pages', '20'], outCrawl);
+if (code === 0) code = await run([ORIGIN() + '/', '--keep-query', '--max-pages', '20'], outKeep);
+if (code === 0) code = await run(['--urls', listFile], outList);
+if (code === 0) code = await run([ORIGIN() + '/', '--max-pages', '2'], outOrder);
 server.close();
 if (code !== 0) process.exit(code);
 
-const results = JSON.parse(await fs.readFile(path.join(out, 'results.json'), 'utf8'));
+const readJson = async (d) => JSON.parse(await fs.readFile(path.join(d, 'results.json'), 'utf8'));
+const results = await readJson(outCrawl);
 const expected = JSON.parse(await fs.readFile(path.join(here, 'expected.json'), 'utf8'));
+
+// ---- 1. The original planted-issue recall (kept as the headline number) ----
 const found = new Set(results.issues.map((i) => i.key));
 let missed = 0;
-for (const id of expected.mustFindAxe) if (!found.has('axe:' + id)) { console.log('MISSED axe:' + id); missed++; }
-for (const id of expected.mustFindCustom) if (!found.has('custom:' + id)) { console.log('MISSED custom:' + id); missed++; }
-const total = expected.mustFindAxe.length + expected.mustFindCustom.length;
-console.log(`\nEval: found ${total - missed} of ${total} known issues.`);
-process.exit(missed ? 1 : 0);
+const planted = [
+  ...expected.mustFindAxe.map((id) => 'axe:' + id),
+  ...expected.mustFindCustom.slice(0, 6).map((id) => 'custom:' + id),
+];
+for (const k of planted) if (!found.has(k)) { console.log('MISSED ' + k); missed++; }
+console.log(`\nEval: found ${planted.length - missed} of ${planted.length} known issues.`);
+
+// ---- 2. New behaviour ----
+let fails = 0, total = 0;
+const check = (name, ok, extra = '') => { total++; if (!ok) { fails++; console.log(`FAIL ${name}${extra ? ': ' + extra : ''}`); } };
+const pathOf = (u) => new URL(u).pathname;
+const pagePaths = results.pages.map((p) => pathOf(p.url));
+
+// unit checks on the crawl helpers
+check('www and non-www are one site', siteKey('https://www.a.org/x') === siteKey('https://a.org/y'));
+check('different port is a different site', siteKey('http://a.org:1') !== siteKey('http://a.org:2'));
+check('trailing slash and fragment ignored', pageKey('https://a.org/x/#top') === pageKey('https://www.a.org/x'));
+check('query ignored by default, kept with keepQuery', pageKey('https://a.org/x?q=1') === pageKey('https://a.org/x?q=2')
+  && pageKey('https://a.org/x?q=1', { keepQuery: true }) !== pageKey('https://a.org/x?q=2', { keepQuery: true }));
+{
+  const ctx = { siteUrl: 'https://www.a.org', seen: new Map(), keepQuery: false };
+  const c1 = classifyLink('https://a.org/p?x=1', 'https://www.a.org/', ctx);
+  ctx.seen.set(c1.key, c1.href);
+  check('link to non-www is queued, not "other site"', c1.reason === 'queue');
+  check('second query variant is collapsed', classifyLink('/p?x=2', 'https://a.org/', ctx).reason === 'query-variant');
+  check('other site rejected', classifyLink('https://b.org/', 'https://a.org/', ctx).reason === 'other-site');
+  check('mailto rejected', classifyLink('mailto:x@y.z', 'https://a.org/', ctx).reason === 'not-http');
+}
+check('html page is not read as a sitemap', parseSitemap('<!DOCTYPE html><html><title>Page not found</title></html>').kind === null);
+check('sitemap index recognised', parseSitemap('<sitemapindex><sitemap><loc>https://a.org/s1.xml</loc></sitemap></sitemapindex>').kind === 'index');
+check('a loose one-page URL is not its own section, but a parent of other pages is',
+  sectionOf('https://a.org/faq/', new Set(['about-us'])) === '' && sectionOf('https://a.org/about-us/', new Set(['about-us'])) === 'about-us');
+check('sitemap urls spread across sections', roundRobinBySection(['https://a.org/n/1', 'https://a.org/n/2', 'https://a.org/p/1']).indexOf('https://a.org/p/1') === 1);
+check('robots disallow honoured', parseRobots('User-agent: *\nDisallow: /admin/').isDisallowed(new URL('https://a.org/admin/x')));
+check('url list skips comments and blanks', parseUrlList('# c\n\nhttps://a.org/1\nhttps://a.org/1\n').length === 1);
+
+// crawl
+for (const p of expected.crawl.mustScan) check(`crawl reached ${p}`, pagePaths.includes(p));
+for (const p of expected.crawl.mustScanOnce) check(`${p} scanned once (query variants collapsed)`, pagePaths.filter((x) => x === p).length === 1, `scanned ${pagePaths.filter((x) => x === p).length} times`);
+check('no page from another site', results.pages.every((p) => new URL(p.url).hostname.endsWith('localhost')));
+check('sitemap was used', results.crawl.sitemap.found >= 2);
+const wwwPage = results.pages.find((p) => pathOf(p.url) === '/www-page.html');
+check('www link was followed (page recorded under a real URL)', !!wwwPage);
+const searchPage = results.pages.find((p) => pathOf(p.url) === '/search.html');
+check('collapsed query variant is recorded on the page', !!searchPage && searchPage.queryVariantsCollapsed.length >= 1);
+
+const keep = await readJson(outKeep);
+check('--keep-query scans each query variant', keep.pages.filter((p) => pathOf(p.url) === '/search.html').length === 2);
+const order = await readJson(outOrder);
+check('small budget spreads across sections (2nd page is in /docs/, not the first link in the page)',
+  order.pages.length === 2 && pathOf(order.pages[1].url).startsWith('/docs/'), order.pages.map((p) => pathOf(p.url)).join(', '));
+const list = await readJson(outList);
+check('--urls scans exactly the listed pages and follows no links', list.pages.length === 3 && list.crawl.mode === 'url-list',
+  `got ${list.pages.length} pages`);
+
+// evidence on every custom finding
+for (const id of expected.evidence.customIdsNeedingElements) {
+  const fs_ = results.pages.flatMap((p) => p.custom.filter((f) => f.id === id));
+  check(`${id}: has findings to inspect`, fs_.length > 0);
+  for (const f of fs_) {
+    const ok = f.url && f.elements.length > 0 && f.elements.length <= 5 && f.elements.every((e) => e.selector && e.html);
+    check(`${id} on ${f.url}: names page, selector and HTML`, ok);
+  }
+}
+
+// focus indicator: screenshot comparison should flag only the link with no visible change
+const fp = results.pages.find((p) => pathOf(p.url) === expected.focus.page);
+const fi = fp ? fp.custom.find((f) => f.id === 'no-focus-indicator') : null;
+const flagged = fi ? fi.elements.map((e) => e.selector) : [];
+for (const s of expected.focus.mustFlag) check(`focus test flags ${s}`, flagged.includes(s), `flagged: ${flagged.join(', ')}`);
+for (const s of expected.focus.mustNotFlag) check(`focus test does not flag ${s} (it has a visible change)`, !flagged.includes(s), `flagged: ${flagged.join(', ')}`);
+
+// text spacing
+const ts = results.pages.filter((p) => pathOf(p.url) === expected.textSpacing.page).flatMap((p) => p.custom.filter((f) => f.id === 'text-spacing-clipping'));
+const tsSel = ts.flatMap((f) => f.elements.map((e) => e.selector + ' ' + e.html)).join('\n');
+check('text-spacing finding names the clipped container', tsSel.includes(expected.textSpacing.mustContainSelectorPart), tsSel);
+check('container that was already clipped is not blamed on spacing', !tsSel.includes(expected.textSpacing.mustNotContainSelectorPart), tsSel);
+check('text-spacing selector is more than a bare tag name', ts.every((f) => f.elements.every((e) => /[.#:\[]/.test(e.selector))));
+
+// third party
+const mainKeys = new Set(results.issues.map((i) => i.key));
+const thirdKeys = new Set(results.thirdPartyIssues.map((i) => i.key));
+for (const k of expected.thirdParty.mustBeInThirdParty) check(`${k} is in the third-party list`, thirdKeys.has(k));
+for (const k of expected.thirdParty.mustNotBeInMain) check(`${k} is not in the main list`, !mainKeys.has(k));
+
+// reading level
+const rl = expected.readingLevel;
+const scored = results.pages.find((p) => pathOf(p.url) === rl.scoredPage);
+check('long page gets a reading score', !!scored && scored.meta.readability.scored && scored.meta.readability.words >= rl.minWords);
+const rf = scored && scored.custom.find((f) => f.id === 'reading-level');
+check('reading-level finding prints the word count', !!rf && /from \d+ words/.test(rf.detail));
+for (const u of rl.unscoredPages) {
+  const p = results.pages.find((x) => pathOf(x.url) === u);
+  check(`${u} (under ${rl.minWords} words) is not scored`, !!p && !p.meta.readability.scored && !p.custom.some((f) => f.id === 'reading-level'));
+}
+const report = await fs.readFile(path.join(outCrawl, 'report.md'), 'utf8');
+check('report has a Third-party widgets section', /## Third-party widgets/.test(report));
+check('report keeps the "cannot tell you" section', /## What this cannot tell you/.test(report));
+const claims = report.split('\n')
+  .filter((l) => !l.startsWith('> This is an automated') && !l.startsWith('- Whether PDFs')).join('\n');
+check('report never says the site is accessible or compliant', !/\b(is|are) (fully |now )?(accessible|compliant|conformant|wcag)/i.test(claims));
+check('report has no em dashes', !report.includes('\u2014'));
+
+console.log(`Eval (crawl, evidence, third-party, reading level): ${total - fails} of ${total} checks passed.`);
+process.exit(missed || fails ? 1 : 0);

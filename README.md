@@ -3,9 +3,10 @@
 Audit-to-remediation toolkit for charity websites. It wraps free open source scanners and adds the checks they lack.
 
 ## What it does
-- Crawls a site (same domain, polite delay) and runs **axe-core** (WCAG 2.0 to 2.2 A and AA plus best practice) on each page.
+- Crawls a site (same site only, www and non-www treated as one, 500 ms delay, identifiable user agent, honours robots.txt) and runs **axe-core** (WCAG 2.0 to 2.2 A and AA plus best practice) on each page.
 - Adds checks axe does not make: keyboard journey (tab order, focus visibility, traps, skip link), reflow at 320px, text-spacing clipping, vague link text, placeholder-only form labels, video without captions track, autoplay media, motion handling, rough reading level, PDF links.
-- Triages each issue by who it affects and how severe it is, and writes `report.md` and `results.json`.
+- Triages each issue by who it affects and how severe it is, and writes `report.md` and `results.json`. Every custom finding names the page, a CSS selector and a short HTML snippet for up to 5 elements.
+- Keeps problems inside third-party widgets (embedded Google Maps, other sites' iframes) in their own "Third-party widgets" section, out of the main priority list.
 - Lists what axe could not decide ("needs a person to check") and what the audit cannot tell you.
 
 ## What it does not do
@@ -18,18 +19,32 @@ Needs Node 18 or later and Google Chrome installed.
     node scanners/audit.mjs https://www.example.org --max-pages 15 --out audit-1
     # open audit-1/report.md
 
+Options:
+
+| Flag | What it does |
+|---|---|
+| `--max-pages N` | Stop after N pages (default 12). |
+| `--sitemap` | Also queue pages from `/sitemap.xml`, or the sitemaps named in `robots.txt`. Sitemap indexes are followed. Pages are spread across top-level sections so a small limit still samples every section. |
+| `--urls file.txt` | Scan exactly the URLs in the file (one per line, `#` for comments). Nothing is crawled and nothing is collapsed. All listed pages are scanned unless `--max-pages` is also given. |
+| `--keep-query` | Scan pages that differ only by query string separately. By default they count as one page and the first one found is scanned. |
+| `--delay ms` | Pause between page loads (default 500). |
+| `--debug` | Log every link found on every page and why it was queued or skipped (other site, skipped extension, already seen, query variant, robots.txt). Use this when coverage looks too low. |
+
+Reading level is only worked out when a page has at least 300 words of main text, and the word count is shown next to the score.
+
 Only run it on sites you own or have permission to test.
 
 ## Test it
     npm run eval
 
-Runs the scanner against `evals/broken-site` and checks it finds a list of known planted issues (`evals/expected.json`). This measures recall on planted problems only. It does not measure false positives on real sites. Add real-world cases to `evals/` as you find them.
+Runs the scanner against `evals/broken-site` and checks it finds a list of known planted issues (`evals/expected.json`). It also checks crawling (a www link, a query-string duplicate, a sitemap-only page, a URL list), evidence on every custom finding, third-party separation, the focus-indicator test and the 300-word reading-level rule. This measures recall on planted problems only. It does not measure false positives on real sites. Add real-world cases to `evals/` as you find them.
 
 ## Use the agent
 `.claude/agents/a11y-auditor.md` is a Claude Code subagent that runs the scan, triages, fixes, re-tests and drafts the statement. Open this folder in Claude Code and ask: "Use the a11y-auditor to audit <url>".
 
 ## Layout
-    scanners/   audit.mjs (crawler and runner), checks.mjs (custom checks), triage.mjs, report.mjs
+    scanners/   audit.mjs (crawler and runner), crawl.mjs (link, sitemap and URL rules), checks.mjs (custom checks),
+            evidence.mjs (selectors, snippets, third-party detection), triage.mjs, report.mjs
     templates/  manual-checklist.md, accessibility-statement.md
     evals/      broken-site and the eval runner
     .claude/agents/a11y-auditor.md

@@ -1,6 +1,6 @@
 {
   "name": "a11y-toolkit",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Audit-to-remediation toolkit for charity websites. Wraps axe-core with journeys and custom checks.",
