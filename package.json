@@ -1,0 +1,15 @@
+{
+  "name": "a11y-toolkit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Audit-to-remediation toolkit for charity websites. Wraps axe-core with journeys and custom checks.",
+  "scripts": {
+    "audit": "node scanners/audit.mjs",
+    "eval": "node evals/run.mjs"
+  },
+  "dependencies": {
+    "@axe-core/playwright": "^4.10.0",
+    "playwright-core": "^1.48.0"
+  }
+}

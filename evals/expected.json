@@ -1,0 +1,18 @@
+{
+  "mustFindAxe": [
+    "image-alt",
+    "label",
+    "color-contrast",
+    "html-has-lang",
+    "document-title",
+    "button-name"
+  ],
+  "mustFindCustom": [
+    "generic-link-text",
+    "reflow-320",
+    "no-focus-indicator",
+    "no-skip-link",
+    "placeholder-only-label",
+    "video-no-captions-track"
+  ]
+}
