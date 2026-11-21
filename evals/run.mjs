@@ -125,6 +125,12 @@ const flagged = fi ? fi.elements.map((e) => e.selector) : [];
 for (const s of expected.focus.mustFlag) check(`focus test flags ${s}`, flagged.includes(s), `flagged: ${flagged.join(', ')}`);
 for (const s of expected.focus.mustNotFlag) check(`focus test does not flag ${s} (it has a visible change)`, !flagged.includes(s), `flagged: ${flagged.join(', ')}`);
 
+// keyboard trap: a real trap is flagged; focus moving through an embedded frame is not
+const trapOn = (u) => { const p = results.pages.find((x) => pathOf(x.url) === u); return !!p && p.custom.some((f) => f.id === 'keyboard-trap'); };
+check(`keyboard trap is found on ${expected.keyboard.trapPage}`, trapOn(expected.keyboard.trapPage));
+for (const u of expected.keyboard.noTrapPages) check(`no false keyboard trap on ${u} (focus passes through an embedded frame)`, !trapOn(u));
+check('no keyboard trap reported anywhere else', results.pages.every((p) => pathOf(p.url) === expected.keyboard.trapPage || !p.custom.some((f) => f.id === 'keyboard-trap')));
+
 // text spacing
 const ts = results.pages.filter((p) => pathOf(p.url) === expected.textSpacing.page).flatMap((p) => p.custom.filter((f) => f.id === 'text-spacing-clipping'));
 const tsSel = ts.flatMap((f) => f.elements.map((e) => e.selector + ' ' + e.html)).join('\n');

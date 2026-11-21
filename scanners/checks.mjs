@@ -113,6 +113,7 @@ function inPageDiff([aB64, bB64]) {
   });
 }
 
+const FRAME_PRESSES_BEFORE_TRAP = 30; // Tab presses that leave focus inside one embedded frame before we call it a possible trap
 const PIXEL_THRESHOLD = 6; // fewer differing pixels than this counts as "nothing changed"
 
 async function pixelsChanged(page, a, b) {
@@ -146,10 +147,11 @@ async function focusIsVisible(page, stop) {
   return result;
 }
 
-async function keyboardJourney(page, args, maxTabs = 50) {
+export async function keyboardJourney(page, args, maxTabs = 50) {
   await page.evaluate(() => { document.activeElement?.blur?.(); window.scrollTo(0, 0); });
   const stops = [];
   let same = 0;
+  let inFrame = 0;
   let last = null;
   for (let i = 0; i < maxTabs; i++) {
     await page.keyboard.press('Tab');
@@ -168,6 +170,17 @@ async function keyboardJourney(page, args, maxTabs = 50) {
     }, args);
     if (info.body) break;
     const key = info.selector;
+    // Inside an <iframe>/<embed>/<object>, document.activeElement stays on the frame element while Tab moves through
+    // controls we cannot see. Repeated presses there are normal (a video player has many buttons), so they are not a trap
+    // unless focus stays put for a very long time.
+    if (['iframe', 'embed', 'object'].includes(info.tag)) {
+      if (key === last) {
+        inFrame++;
+        if (inFrame >= FRAME_PRESSES_BEFORE_TRAP) return { stops, trapped: info };
+        continue;
+      }
+      inFrame = 0;
+    }
     same = key === last ? same + 1 : 0;
     last = key;
     const handle = await page.evaluateHandle(() => document.activeElement);
