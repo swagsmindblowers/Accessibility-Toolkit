@@ -9,8 +9,8 @@
     "eval": "node evals/run.mjs",
     "app": "electron app/main.mjs",
     "eval:app": "node evals/app-launch.mjs",
-    "dist:win": "electron-builder --win nsis --x64",
-    "dist:linux": "electron-builder --linux AppImage --x64"
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "dist:linux": "electron-builder --linux AppImage --x64 --publish never"
   },
   "dependencies": {
     "@axe-core/playwright": "^4.10.0",
