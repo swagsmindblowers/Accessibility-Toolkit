@@ -174,6 +174,7 @@ await win.evaluate(() => {
 });
 check('the results screen offers "Hear a page read aloud"', await win.locator('#open-hear').isVisible());
 await win.click('#open-hear');
+await win.waitForFunction(() => !document.getElementById('screen-hear').hidden);   // the app loads the pages first
 check('the hear screen is shown with its heading focused', (await visibleScreen()) === 'screen-hear' && (await focusedId()) === 'h-hear');
 const pageOptions = await win.locator('#hear-page option').count();
 const announced = await win.locator('#hear-lines li').allInnerTexts();
@@ -213,15 +214,19 @@ check('choosing another page shows its own lines', (await win.locator('#hear-lin
 // no voice installed
 await win.evaluate(() => { window.__voices = []; });
 await win.click('#hear-back');
+await win.waitForFunction(() => !document.getElementById('screen-results').hidden);
 await win.click('#open-hear');
+await win.waitForFunction(() => !document.getElementById('screen-hear').hidden);
 check('with no voice installed it says so, disables reading aloud, and still shows the written version',
   (await win.locator('#hear-novoice').isVisible()) && (await win.locator('#hear-play').isDisabled()) && (await win.locator('#hear-lines li').count()) > 5);
 await axeCheck('hear with no voice');
 await win.click('#hear-back');
+await win.waitForFunction(() => !document.getElementById('screen-results').hidden);
 check('back goes to the results', (await visibleScreen()) === 'screen-results');
 
 // ---------- human-testing session ----------
 await win.click('#start-session');
+await win.waitForFunction(() => !document.getElementById('screen-session').hidden);
 check('session screen is shown with its heading focused', (await visibleScreen()) === 'screen-session' && (await focusedId()) === 'h-session');
 const stepCount = await win.locator('#steps fieldset').count();
 check('session has steps', stepCount >= 8, `${stepCount}`);
@@ -247,6 +252,7 @@ const rebuilt = await fs.readFile(path.join(runDir, 'report.html'), 'utf8');
 check('the rebuilt report keeps the visual pictures and the screen reader part', rebuilt.includes('How the page looks to different people') && rebuilt.includes('What a screen reader would announce') && (rebuilt.match(/<figure>/g) || []).length === 24);
 check('the rebuilt report has a "Confirmed by a person" section with the notes', rebuilt.includes('Confirmed by a person') && rebuilt.includes('Pictures had no description when read aloud'));
 await win.click('#ses-back');
+await win.waitForFunction(() => !document.getElementById('screen-results').hidden);
 check('back goes to the results', (await visibleScreen()) === 'screen-results');
 
 // ---------- a second run of the same site is compared with the first ----------
