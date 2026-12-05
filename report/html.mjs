@@ -83,7 +83,7 @@ export function renderHtmlReport({ results, comparison = null, session = null, s
 <a class="skip" href="#main">Skip to the report</a>
 <header><h1>Accessibility check for ${esc(site)}</h1>
 <p>Run ${esc(results.started)}. ${pages.length} page${pages.length === 1 ? '' : 's'} checked${cms ? `. The site looks like it is built on ${esc(CMS_NAMES[cms])}` : ''}.</p>
-<p class="note" role="note"><strong>Please read this first.</strong> This is an automated check. It finds some real problems and misses many others. It does not show that the site is accessible or that it meets any standard, and it must not be used to say so.</p></header><main id="main">`);
+<p class="note" role="note"><strong>Please read this first.</strong> This is an automated check. It finds some real problems and misses many others. It does not show that the site is accessible or that it meets any standard, and it must not be used to say so.</p>${results.cancelled ? `<p class="note" role="note"><strong>This check was stopped early.</strong> Only ${pages.length} page${pages.length === 1 ? ' was' : 's were'} checked, so the picture below is incomplete.</p>` : ''}</header><main id="main">`);
 
   out.push(`<h2 id="top">The ${top.length} thing${top.length === 1 ? '' : 's'} that matter most</h2>`);
   out.push(top.length ? `<p>These are chosen by how badly they block people and how much of the site they touch.</p>` : '<p>No serious problems were found by the tests that ran. That does not mean there are none.</p>');

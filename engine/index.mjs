@@ -45,14 +45,14 @@ export async function runAudit(config, onEvent = () => {}) {
   // Try, in order: an explicit path, an installed Chrome, then the Chromium that ships with Playwright.
   const attempts = chromePath
     ? [{ executablePath: chromePath }]
-    : [{ channel: 'chrome' }, {}];
+    : [{ channel: 'chrome' }, { channel: 'msedge' }, {}];   // Edge is on every supported Windows 10 and 11
   let browser = null;
   let launchError = null;
   for (const a of attempts) {
     try { browser = await chromium.launch({ args: launchArgs, ...a }); break; } catch (e) { launchError = e; }
   }
   if (!browser) {
-    const err = new Error('Could not start a browser. Install Google Chrome and try again.\n' + (launchError && launchError.message));
+    const err = new Error('Could not start a browser. Install Google Chrome or Microsoft Edge and try again.\n' + (launchError && launchError.message));
     err.code = 'NO_BROWSER';
     throw err;
   }

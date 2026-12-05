@@ -1,0 +1,166 @@
+// Desktop app: the window, and the handful of things the page is allowed to ask for.
+// Test switches (used only by evals/app.mjs): A11Y_APP_TEST=1, A11Y_RUNS_DIR, A11Y_TEST_PHOTO.
+import { app, BrowserWindow, ipcMain, dialog, shell, Menu } from 'electron';
+import path from 'node:path';
+import fs from 'node:fs/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { runAudit } from '../engine/index.mjs';
+import { writeResults, rebuildReport } from '../engine/output.mjs';
+import { topThree, compareRuns } from '../engine/plain.mjs';
+import { generateSession } from '../session/generate.mjs';
+import { saveSession, loadSession, setStep, progress, attachPhoto } from '../session/store.mjs';
+import { normaliseAddress } from './address.mjs';
+import { runFolderName, inside, listRuns, previousRun, summaryFor } from './runs.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const uiDir = path.join(here, 'ui');
+const TEST = process.env.A11Y_APP_TEST === '1';
+if (TEST || process.env.A11Y_NO_SANDBOX) app.commandLine.appendSwitch('no-sandbox');
+const runsRoot = TEST && process.env.A11Y_RUNS_DIR ? process.env.A11Y_RUNS_DIR : path.join(app.getPath('documents'), 'Accessibility Checks');
+const SIZES = { quick: 10, standard: 50, thorough: 150 };
+
+let win = null;
+let current = null; // { ac, dir } while a check is running
+
+const send = (payload) => { if (win && !win.isDestroyed()) win.webContents.send('audit:event', payload); };
+
+// Only our own page may call in, and only with folders inside the results folder.
+function guard(e) {
+  const url = e.senderFrame ? e.senderFrame.url : '';
+  if (!url.startsWith(pathToFileURL(uiDir).href)) throw new Error('Request not allowed.');
+}
+function dirArg(root, dir) {
+  if (typeof dir !== 'string' || !inside(root, dir)) throw new Error('That folder is not one of your results folders.');
+  return path.resolve(dir);
+}
+const plainError = (err) => (err && err.code === 'NO_BROWSER'
+  ? 'We could not find a web browser to use. Please install Google Chrome or Microsoft Edge and try again.'
+  : `Something went wrong: ${err && err.message ? err.message : err}`);
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1000, height: 820, minWidth: 360, minHeight: 480, show: !TEST || process.env.A11Y_SHOW === '1',
+    title: 'Website Accessibility Check',
+    webPreferences: { preload: path.join(here, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (ev) => ev.preventDefault());
+  win.loadFile(path.join(uiDir, 'index.html'));
+  // The app must be easy to zoom for the people who use it: keep the standard zoom keys.
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: 'File', submenu: [{ role: 'quit' }] },
+    { label: 'View', submenu: [{ role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'resetZoom' }] },
+  ]));
+}
+
+ipcMain.handle('app:info', (e) => { guard(e); return { version: app.getVersion(), platform: process.platform, runsRoot, test: TEST }; });
+
+ipcMain.handle('audit:start', async (e, { address, size, consent } = {}) => {
+  guard(e);
+  // Mistakes are reported in the order the fields appear on the screen, so focus moves top to bottom.
+  const a = normaliseAddress(address);
+  if (!a.ok) return { ok: false, field: 'address', error: a.error };
+  const maxPages = SIZES[size];
+  if (!maxPages) return { ok: false, field: 'size', error: 'Please choose how thorough the check should be.' };
+  if (!consent) return { ok: false, field: 'consent', error: 'Please tick the box to confirm you own this website or have permission to test it.' };
+  if (current) return { ok: false, error: 'A check is already running.' };
+  const host = new URL(a.url).host;
+  const dir = path.join(runsRoot, runFolderName(host));
+  await fs.mkdir(dir, { recursive: true });
+  const ac = new AbortController();
+  current = { ac, dir };
+  (async () => {
+    try {
+      const results = await runAudit({ target: a.url, maxPages, sitemap: true, concurrency: 2, screenshots: true, signal: ac.signal }, send);
+      if (results.pages.length === 0) {
+        await fs.rm(dir, { recursive: true, force: true });
+        send({ type: 'finished', empty: true, message: results.cancelled ? 'The check was stopped before any page was checked.' : 'No pages could be checked. Please check the address and your internet connection.' });
+        return;
+      }
+      const prev = await previousRun(runsRoot, host, dir);
+      const comparison = prev ? compareRuns(prev, results) : null;
+      const consent_ = { ownerConfirmed: true, at: new Date().toISOString() };
+      await writeResults(dir, results, { comparison, consent: consent_ });
+      await saveSession(path.join(dir, 'session.json'), generateSession(results));
+      const saved = JSON.parse(await fs.readFile(path.join(dir, 'results.json'), 'utf8'));
+      send({ type: 'finished', dir, summary: summaryFor(saved, topThree) });
+    } catch (err) {
+      send({ type: 'error', message: plainError(err) });
+    } finally { current = null; }
+  })();
+  return { ok: true, dir };
+});
+
+ipcMain.handle('audit:stop', (e) => { guard(e); if (current) current.ac.abort(); return { ok: true }; });
+ipcMain.handle('runs:list', async (e) => { guard(e); return listRuns(runsRoot); });
+ipcMain.handle('runs:summary', async (e, dir) => {
+  guard(e);
+  const d = dirArg(runsRoot, dir);
+  return summaryFor(JSON.parse(await fs.readFile(path.join(d, 'results.json'), 'utf8')), topThree);
+});
+
+const openPath = async (p) => { if (TEST) return { ok: true, path: p }; const err = await shell.openPath(p); return err ? { ok: false, error: err } : { ok: true, path: p }; };
+ipcMain.handle('report:open', async (e, dir) => { guard(e); return openPath(path.join(dirArg(runsRoot, dir), 'report.html')); });
+ipcMain.handle('folder:open', async (e, dir) => { guard(e); return openPath(dirArg(runsRoot, dir)); });
+ipcMain.handle('link:open', async (e, url) => {
+  guard(e);
+  let u; try { u = new URL(url); } catch { return { ok: false }; }
+  if (!/^https?:$/.test(u.protocol)) return { ok: false };
+  if (!TEST) await shell.openExternal(u.href);
+  return { ok: true, url: u.href };
+});
+
+// PDF is printed from the finished report by the app's own browser, so nothing extra has to be installed.
+ipcMain.handle('report:pdf', async (e, dir) => {
+  guard(e);
+  const d = dirArg(runsRoot, dir);
+  const pdfWin = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false } });
+  try {
+    await pdfWin.loadFile(path.join(d, 'report.html'));
+    const data = await pdfWin.webContents.printToPDF({ printBackground: true, pageSize: 'A4', generateTaggedPDF: true, generateDocumentOutline: true });
+    const file = path.join(d, 'report.pdf');
+    await fs.writeFile(file, data);
+    return { ok: true, path: file };
+  } finally { pdfWin.destroy(); }
+});
+
+ipcMain.handle('session:get', async (e, dir) => {
+  guard(e);
+  const s = await loadSession(path.join(dirArg(runsRoot, dir), 'session.json'));
+  return s ? { session: s, progress: progress(s) } : null;
+});
+ipcMain.handle('session:set', async (e, { dir, id, result, notes } = {}) => {
+  guard(e);
+  const file = path.join(dirArg(runsRoot, dir), 'session.json');
+  const s = setStep(await loadSession(file), id, { result, notes });
+  await saveSession(file, s);
+  return { session: s, progress: progress(s) };
+});
+ipcMain.handle('session:photo', async (e, { dir, id } = {}) => {
+  guard(e);
+  const d = dirArg(runsRoot, dir);
+  let src = process.env.A11Y_TEST_PHOTO;
+  if (!(TEST && src)) {
+    const r = await dialog.showOpenDialog(win, { title: 'Choose a picture', properties: ['openFile'], filters: [{ name: 'Pictures', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
+    if (r.canceled || !r.filePaths[0]) return { ok: false, cancelled: true };
+    src = r.filePaths[0];
+  }
+  try {
+    const rel = await attachPhoto(d, id, src);
+    const file = path.join(d, 'session.json');
+    const s = setStep(await loadSession(file), id, { photo: rel });
+    await saveSession(file, s);
+    return { ok: true, session: s, progress: progress(s) };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('report:rebuild', async (e, dir) => {
+  guard(e);
+  const d = dirArg(runsRoot, dir);
+  const session = await loadSession(path.join(d, 'session.json'));
+  const anyDone = session && session.steps.some((s) => s.result);
+  await rebuildReport(d, { session: anyDone ? session : null });
+  return { ok: true };
+});
+
+app.whenReady().then(createWindow);
+app.on('window-all-closed', () => { if (current) current.ac.abort(); app.quit(); });

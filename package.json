@@ -6,13 +6,18 @@
   "description": "Audit-to-remediation toolkit for charity websites. Wraps axe-core with journeys and custom checks.",
   "scripts": {
     "audit": "node scanners/audit.mjs",
-    "eval": "node evals/run.mjs"
+    "eval": "node evals/run.mjs",
+    "app": "electron app/main.mjs",
+    "eval:app": "xvfb-run -a node evals/app.mjs"
   },
   "dependencies": {
     "@axe-core/playwright": "^4.10.0",
     "playwright-core": "^1.48.0"
   },
-  "main": "engine/index.mjs",
+  "main": "app/main.mjs",
+  "devDependencies": {
+    "electron": "^45.6.1"
+  },
   "exports": {
     ".": "./engine/index.mjs",
     "./output": "./engine/output.mjs"

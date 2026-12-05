@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Website Accessibility Check</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the main part of the page</a>
+<header><p class="brand">Website Accessibility Check</p></header>
+<main id="main">
+  <div id="live" class="sr" role="status" aria-live="polite"></div>
+
+  <section id="screen-home" aria-labelledby="h-home">
+    <h1 id="h-home" tabindex="-1">Check your website for accessibility problems</h1>
+    <p>Type your website address. The check looks at your pages the way different people would, and tells you in plain English what to fix first. It does not change your website.</p>
+    <form id="form" novalidate>
+      <div class="field">
+        <label for="address">Your website address</label>
+        <p id="address-hint" class="hint">For example www.example.org</p>
+        <input id="address" name="address" type="text" inputmode="url" autocomplete="url" spellcheck="false" aria-describedby="address-hint address-error">
+        <p id="address-error" class="error" hidden></p>
+      </div>
+      <fieldset aria-describedby="size-error">
+        <legend>How thorough should the check be?</legend>
+        <p class="radio"><input type="radio" id="size-quick" name="size" value="quick"><label for="size-quick"><strong>Quick</strong>: about 10 pages</label></p>
+        <p class="radio"><input type="radio" id="size-standard" name="size" value="standard" checked><label for="size-standard"><strong>Standard</strong>: about 50 pages</label></p>
+        <p class="radio"><input type="radio" id="size-thorough" name="size" value="thorough"><label for="size-thorough"><strong>Thorough</strong>: about 150 pages</label></p>
+        <p id="estimate" class="hint"></p>
+        <p id="size-error" class="error" hidden></p>
+      </fieldset>
+      <div class="field">
+        <p class="check"><input type="checkbox" id="consent" aria-describedby="consent-error"><label for="consent">I own or run this website, or I have permission to test it.</label></p>
+        <p id="consent-error" class="error" hidden></p>
+      </div>
+      <p id="form-error" class="error" hidden></p>
+      <button type="submit" class="primary">Start the check</button>
+    </form>
+
+    <details class="help">
+      <summary>If Windows warns you about this app</summary>
+      <p>Windows may show a blue box saying "Windows protected your PC". This happens with new apps that are not yet widely downloaded. It does not mean something is wrong.</p>
+      <ol><li>Select "More info".</li><li>Select "Run anyway".</li></ol>
+      <p>This app only reads public pages on the website you type in. It saves its results in your Documents folder.</p>
+    </details>
+
+    <h2>Your earlier checks</h2>
+    <p id="runs-empty">You have not run a check yet.</p>
+    <ul id="runs" class="plain-list"></ul>
+  </section>
+
+  <section id="screen-progress" aria-labelledby="h-progress" hidden>
+    <h1 id="h-progress" tabindex="-1">Checking your website</h1>
+    <p id="progress-site"></p>
+    <progress id="bar" max="100" value="0" aria-labelledby="progress-text"></progress>
+    <p id="progress-text">Getting ready</p>
+    <p class="hint">This can take several minutes. You can leave this window open and do something else. The check goes gently, one small step at a time, so it does not slow down your website.</p>
+    <button type="button" id="stop">Stop the check</button>
+  </section>
+
+  <section id="screen-results" aria-labelledby="h-results" hidden>
+    <h1 id="h-results" tabindex="-1">Your results</h1>
+    <p id="res-summary"></p>
+    <p id="res-stopped" class="note" role="note" hidden>You stopped the check early, so this is only part of the picture.</p>
+    <p id="res-compare" hidden></p>
+    <h2 id="h-top">The things that matter most</h2>
+    <ol id="res-top" class="plain-list"></ol>
+    <h2>What would you like to do?</h2>
+    <p id="res-message" class="hint" role="status"></p>
+    <div class="actions">
+      <button type="button" id="open-report" class="primary">Open the full report</button>
+      <button type="button" id="save-pdf">Save the report as a PDF</button>
+      <button type="button" id="open-folder">Open the results folder</button>
+      <button type="button" id="start-session">Check it with a real person</button>
+      <button type="button" id="again">Check another website</button>
+    </div>
+    <p class="note" role="note">This is an automated check. It finds some real problems and misses many others. It does not show that a website is accessible, and it must not be used to say so.</p>
+  </section>
+
+  <section id="screen-session" aria-labelledby="h-session" hidden>
+    <h1 id="h-session" tabindex="-1">Check it with a real person</h1>
+    <p>A computer cannot tell whether a page makes sense when read aloud, or whether captions are right. These steps are for a person to try. Work through them in any order and come back later if you like. Your answers are saved as you go.</p>
+    <p id="ses-progress" class="hint"></p>
+    <div class="actions">
+      <button type="button" id="ses-update" class="primary">Add my answers to the report</button>
+      <button type="button" id="ses-back">Back to my results</button>
+    </div>
+    <p id="ses-message" class="hint" role="status"></p>
+    <div id="steps"></div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

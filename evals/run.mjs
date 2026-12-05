@@ -10,6 +10,9 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runAudit } from '../engine/index.mjs';
+import { normaliseAddress } from '../app/address.mjs';
+import { safeName, runFolderName, inside, listRuns, previousRun, summaryFor } from '../app/runs.mjs';
+import { topThree as topThree2 } from '../engine/plain.mjs';
 import { generateSession } from '../session/generate.mjs';
 import { saveSession, loadSession, setStep, progress, attachPhoto } from '../session/store.mjs';
 import { renderHtmlReport } from '../report/html.mjs';
@@ -186,6 +189,36 @@ check('reCAPTCHA overflow is filed as third-party, not as the site\'s own reflow
   !!rc && !rc.custom.some((f) => f.id === 'reflow-320') && rc.thirdParty.some((f) => f.id === 'reflow-320'));
 const lst = results.pages.find((p) => pathOf(p.url) === '/list.html');
 check('list-style text is reported as not scored for a stated reason', !!lst && lst.meta.readability.reason === 'list-like');
+
+// app helpers: address, folders, earlier runs
+{
+  const ok = (t) => normaliseAddress(t);
+  check('address: a bare domain gets https', ok('www.example.org').ok && ok('www.example.org').url === 'https://www.example.org/');
+  check('address: pasted text with spaces around it is trimmed, a fragment is dropped', ok('  https://example.org/about#top  ').url === 'https://example.org/about');
+  check('address: keeps an http address and a port', ok('http://localhost:8080/').url === 'http://localhost:8080/');
+  check('address: empty, spaces inside, ftp and a bare word are refused with a plain reason',
+    [ok(''), ok('my site.org'), ok('ftp://example.org'), ok('example')].every((x) => !x.ok && typeof x.error === 'string' && x.error.length > 20));
+  check('address errors contain no em dashes', ![ok(''), ok('my site.org'), ok('ftp://example.org'), ok('example')].some((x) => x.error.includes('—')));
+  check('folder names are safe on Windows', ![...'<>:"/\\|?*'].some((c) => safeName(`a${c}b`).includes(c)) && safeName('example.org:8080') === 'example.org-8080' && safeName('...') === 'site' && safeName('x. ') === 'x');
+  check('run folder name has host and a UTC date and time', runFolderName('www.example.org', new Date('2026-12-05T10:45:00Z')) === 'www.example.org-2026-12-05-1045');
+  check('a folder outside the results folder is refused', inside('/r', '/r/a') && !inside('/r', '/r/../etc') && !inside('/r', '/rr/a') && !inside('/r', '/etc'));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'a11y-runs-'));
+  const mk = async (name, started, host, cancelled = false) => {
+    await fs.mkdir(path.join(root, name));
+    await fs.writeFile(path.join(root, name, 'results.json'), JSON.stringify({ target: `https://${host}/`, started, cancelled, pages: [{ url: `https://${host}/`, axe: { violations: [] }, custom: [] }], issues: [], thirdPartyIssues: [] }));
+  };
+  await mk('a-old', '2026-01-01 10:00 UTC', 'a.org'); await mk('a-new', '2026-02-01 10:00 UTC', 'a.org'); await mk('b-x', '2026-03-01 10:00 UTC', 'b.org');
+  await mk('a-stopped', '2026-04-01 10:00 UTC', 'a.org', true);
+  await fs.mkdir(path.join(root, 'junk'));
+  const runs = await listRuns(root);
+  check('runs are listed newest first and folders without results are ignored', runs.length === 4 && runs[0].name === 'a-stopped' && !runs.some((x) => x.name === 'junk'));
+  const prev = await previousRun(root, 'a.org', path.join(root, 'a-new'));
+  check('previous run is the latest complete run of the same site, skipping the current and stopped ones', prev && prev.started === '2026-01-01 10:00 UTC');
+  check('no previous run for a new site', (await previousRun(root, 'c.org', null)) === null);
+  const sum = summaryFor({ target: 'https://a.org/', pages: [1, 2], issues: results.issues, thirdPartyIssues: [], cancelled: false }, topThree2);
+  check('summary has site, counts and plain top items', sum.site === 'a.org' && sum.pages === 2 && sum.top.every((t) => t.title && t.fix));
+  await fs.rm(root, { recursive: true, force: true });
+}
 
 // human-testing session
 {

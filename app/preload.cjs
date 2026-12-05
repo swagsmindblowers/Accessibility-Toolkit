@@ -1,0 +1,23 @@
+// The only things the page can ask the app to do. No Node, no file system, just these named requests.
+const { contextBridge, ipcRenderer } = require('electron');
+const call = (channel) => (arg) => ipcRenderer.invoke(channel, arg);
+contextBridge.exposeInMainWorld('a11y', {
+  info: call('app:info'),
+  startAudit: call('audit:start'),
+  stopAudit: call('audit:stop'),
+  onEvent: (cb) => {
+    const h = (_e, ev) => cb(ev);
+    ipcRenderer.on('audit:event', h);
+    return () => ipcRenderer.removeListener('audit:event', h);
+  },
+  runs: call('runs:list'),
+  summary: call('runs:summary'),
+  openReport: call('report:open'),
+  openFolder: call('folder:open'),
+  savePdf: call('report:pdf'),
+  getSession: call('session:get'),
+  setStep: call('session:set'),
+  attachPhoto: call('session:photo'),
+  rebuildReport: call('report:rebuild'),
+  openLink: call('link:open'),
+});

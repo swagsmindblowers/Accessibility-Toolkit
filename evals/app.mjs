@@ -1,0 +1,200 @@
+// Drives the real desktop app (Electron) under a virtual display, the way an owner would:
+// type an address, tick the box, run a check, read the results, try the human-testing steps.
+// Also checks the app's own screens with axe, by keyboard only, at 200% and 400% zoom, and that the page has no
+// access to Node. Run with:  npm run eval:app   (needs xvfb-run on Linux)
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { _electron as electron } from 'playwright-core';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.join(here, 'broken-site');
+const require = createRequire(import.meta.url);
+const electronPath = require('electron');
+const axeSource = await fs.readFile(require.resolve('axe-core/axe.min.js'), 'utf8');
+
+// ---- the same broken site the other eval uses ----
+let port = 0;
+const server = http.createServer(async (req, res) => {
+  const p = req.url === '/' ? '/index.html' : req.url.split('?')[0];
+  try {
+    let body = (await fs.readFile(path.join(root, p))).toString()
+      .replaceAll('__WWW_ORIGIN__', `http://www.localhost:${port}`).replaceAll('__ORIGIN__', `http://localhost:${port}`);
+    res.writeHead(200, { 'content-type': p.endsWith('.xml') ? 'application/xml' : 'text/html' });
+    res.end(body);
+  } catch { res.writeHead(404); res.end('nope'); }
+});
+await new Promise((r) => server.listen(0, r));
+port = server.address().port;
+const ADDRESS = `http://localhost:${port}/`;
+
+const runs = await fs.mkdtemp(path.join(os.tmpdir(), 'a11y-app-runs-'));
+const photo = path.join(runs, 'photo.png');
+await fs.writeFile(photo, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+
+let fails = 0; let total = 0;
+const check = (name, ok, extra = '') => { total++; if (!ok) { fails++; console.log(`FAIL ${name}${extra ? ': ' + extra : ''}`); } else console.log(`ok   ${name}`); };
+
+const app = await electron.launch({
+  executablePath: electronPath, args: [path.join(here, '..', 'app', 'main.mjs'), '--no-sandbox'], timeout: 60000,
+  env: { ...process.env, A11Y_APP_TEST: '1', A11Y_NO_SANDBOX: '1', A11Y_RUNS_DIR: runs, A11Y_TEST_PHOTO: photo },
+});
+const win = await app.firstWindow();
+win.setDefaultTimeout(240000);
+const sizeWindow = (w, h) => app.evaluate(({ BrowserWindow }, [ww, hh]) => BrowserWindow.getAllWindows()[0].setSize(ww, hh), [w, h]);
+const zoom = (f) => app.evaluate(({ BrowserWindow }, ff) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(ff), f);
+const visibleScreen = () => win.evaluate(() => [...document.querySelectorAll('main > section')].find((s) => !s.hidden)?.id);
+const focusedId = () => win.evaluate(() => document.activeElement && document.activeElement.id);
+async function axeCheck(label) {
+  await win.evaluate(axeSource);
+  const v = await win.evaluate(async () => (await axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] } })).violations.map((x) => `${x.id} x${x.nodes.length}`));
+  check(`${label}: no axe violations`, v.length === 0, v.join(', '));
+}
+const noSideways = async (label) => check(`${label}: no sideways scrolling`, await win.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2));
+
+// ---------- the page is locked down ----------
+check('the page has no access to Node', (await win.evaluate(() => [typeof require, typeof process, typeof module].join())) === 'undefined,undefined,undefined');
+check('the page can only ask for the named requests', (await win.evaluate(() => Object.keys(window.a11y).sort().join())) === 'attachPhoto,getSession,info,onEvent,openFolder,openLink,openReport,rebuildReport,runs,savePdf,setStep,startAudit,stopAudit,summary');
+check('a folder outside the results folder is refused', await win.evaluate(() => window.a11y.openFolder('/etc').then(() => false, () => true)));
+check('a non-web link is refused', (await win.evaluate(() => window.a11y.openLink('file:///etc/passwd'))).ok === false);
+
+// ---------- home screen ----------
+check('home is shown with its heading focused', (await visibleScreen()) === 'screen-home' && (await focusedId()) === 'h-home');
+await axeCheck('home');
+await sizeWindow(1000, 800);
+for (const z of [2, 4]) { await zoom(z); await noSideways(`home at ${z * 100}%`); }
+await zoom(1);
+
+// ---------- mistakes are explained, and focus goes to the problem ----------
+await win.click('button[type=submit]');
+check('empty address: plain error shown, field marked, focus moved to it',
+  (await win.locator('#address-error').innerText()).includes('type your website address') && (await win.getAttribute('#address', 'aria-invalid')) === 'true' && (await focusedId()) === 'address');
+await win.fill('#address', 'my site.org');
+await win.click('button[type=submit]');
+check('address with a space is explained', (await win.locator('#address-error').innerText()).includes('no spaces'));
+await win.fill('#address', ADDRESS);
+await win.click('button[type=submit]');
+check('without the permission tick: asked to confirm, focus on the box',
+  (await win.locator('#consent-error').innerText()).includes('permission') && (await focusedId()) === 'consent');
+await axeCheck('home with errors showing');
+
+// ---------- a whole check by keyboard only ----------
+await win.evaluate(() => { document.getElementById('address').value = ''; document.getElementById('h-home').focus(); });
+await win.keyboard.press('Shift+Tab');
+check('the skip link is one Shift+Tab back from the heading', (await win.evaluate(() => document.activeElement.className)) === 'skip');
+await win.keyboard.press('Tab');
+check('Tab from the skip link goes straight to the address box (the heading is not a tab stop)', (await focusedId()) === 'address');
+await win.keyboard.type(ADDRESS);
+await win.keyboard.press('Tab');                       // into the size choices (on the checked one)
+await win.keyboard.press('ArrowUp');                   // Standard -> Quick
+check('arrow keys change the size to Quick', await win.evaluate(() => document.getElementById('size-quick').checked));
+check('the time estimate follows the choice', (await win.locator('#estimate').innerText()).includes('few minutes'));
+await win.keyboard.press('Tab');
+check('next Tab stop is the permission box', (await focusedId()) === 'consent');
+await win.keyboard.press('Space');
+await win.keyboard.press('Tab');
+check('next Tab stop is the Start button', (await win.evaluate(() => document.activeElement.textContent)) === 'Start the check');
+await win.keyboard.press('Enter');
+await win.waitForFunction(() => !document.getElementById('screen-progress').hidden);
+check('progress screen is shown with its heading focused', (await focusedId()) === 'h-progress');
+check('progress bar has a name and a maximum', await win.evaluate(() => { const b = document.getElementById('bar'); return b.getAttribute('aria-labelledby') === 'progress-text' && +b.max > 0; }));
+await axeCheck('progress');
+await win.waitForFunction(() => !document.getElementById('screen-results').hidden);
+check('results screen is shown with its heading focused', (await focusedId()) === 'h-results');
+const summary = await win.locator('#res-summary').innerText();
+check('summary says how many pages of which site', /We checked \d+ pages? of localhost:\d+/.test(summary), summary);
+check('the top things are listed in plain words', (await win.locator('#res-top li').count()) >= 1 && (await win.locator('#res-top li').first().innerText()).includes('What to do:'));
+check('the results screen carries the "not a certificate" note', (await win.locator('#screen-results .note').last().innerText()).includes('does not show that a website is accessible'));
+await axeCheck('results');
+for (const z of [2, 4]) { await zoom(z); await noSideways(`results at ${z * 100}%`); }
+await zoom(1);
+
+// ---------- what was saved ----------
+const dirs = await fs.readdir(runs);
+const runDir = path.join(runs, dirs.find((d) => d.startsWith('localhost')));
+const saved = JSON.parse(await fs.readFile(path.join(runDir, 'results.json'), 'utf8'));
+check('results.json records that the owner confirmed permission', saved.consent && saved.consent.ownerConfirmed === true && !!saved.consent.at);
+check('report.html, report.md and session.json were saved', (await Promise.all(['report.html', 'report.md', 'session.json'].map((f) => fs.access(path.join(runDir, f)).then(() => true, () => false)))).every(Boolean));
+check('the folder name has no characters Windows rejects', !/[<>:"|?*]/.test(path.basename(runDir)));
+
+// ---------- the buttons ----------
+await win.click('#open-report');
+check('open report answers in words', (await win.locator('#res-message').innerText()).includes('opening'));
+await win.click('#open-folder');
+check('open folder answers in words', (await win.locator('#res-message').innerText()).includes('opening'));
+await win.click('#save-pdf');
+await win.waitForFunction(() => document.getElementById('res-message').textContent.includes('report.pdf'));
+const pdf = await fs.readFile(path.join(runDir, 'report.pdf'));
+check('the PDF is a real PDF', pdf.subarray(0, 4).toString() === '%PDF' && pdf.length > 5000, `${pdf.length} bytes`);
+
+// ---------- human-testing session ----------
+await win.click('#start-session');
+check('session screen is shown with its heading focused', (await visibleScreen()) === 'screen-session' && (await focusedId()) === 'h-session');
+const stepCount = await win.locator('#steps fieldset').count();
+check('session has steps', stepCount >= 8, `${stepCount}`);
+await win.locator('#steps fieldset').first().getByLabel('It worked').check();
+await win.waitForFunction(() => document.getElementById('ses-progress').textContent.startsWith('1 of'));
+const second = win.locator('#steps fieldset').nth(1);
+await second.getByLabel('It did not work').check();
+await second.getByLabel('What you noticed').fill('Pictures had no description when read aloud');
+await second.getByLabel('What you noticed').blur();
+await second.getByRole('button', { name: /Add a picture/ }).click();
+await win.waitForFunction(() => document.getElementById('steps').textContent.includes('A picture is attached'));
+await win.waitForFunction(() => document.getElementById('ses-progress').textContent.includes('2 of') && document.getElementById('ses-progress').textContent.includes('1 with a problem'));
+check('progress counts done steps and problems', true);
+await axeCheck('session');
+await sizeWindow(1000, 800);
+await zoom(4); await noSideways('session at 400%'); await zoom(1);
+const sessionOnDisk = JSON.parse(await fs.readFile(path.join(runDir, 'session.json'), 'utf8'));
+check('answers, notes and the picture were saved to disk', sessionOnDisk.steps[0].result === 'worked' && sessionOnDisk.steps[1].result === 'did-not-work'
+  && sessionOnDisk.steps[1].notes.includes('Pictures had no description') && /^photos\//.test(sessionOnDisk.steps[1].photo));
+await win.click('#ses-update');
+await win.waitForFunction(() => document.getElementById('ses-message').textContent.startsWith('Done'));
+const rebuilt = await fs.readFile(path.join(runDir, 'report.html'), 'utf8');
+check('the rebuilt report has a "Confirmed by a person" section with the notes', rebuilt.includes('Confirmed by a person') && rebuilt.includes('Pictures had no description when read aloud'));
+await win.click('#ses-back');
+check('back goes to the results', (await visibleScreen()) === 'screen-results');
+
+// ---------- a second run of the same site is compared with the first ----------
+await win.click('#again');
+check('earlier checks are listed on the home screen', (await win.locator('#runs li').count()) === 1);
+await win.waitForTimeout(1100);                       // folder names have a one-minute clock: make sure the names differ
+await win.fill('#address', ADDRESS);
+await win.check('#size-quick');
+await win.check('#consent');
+// folder name has minute precision; wait for the next minute so the two runs do not share a folder
+await win.waitForTimeout(61000 - (Date.now() % 60000) + 500);
+await win.click('button[type=submit]');
+await win.waitForFunction(() => !document.getElementById('screen-results').hidden);
+const cmp = await win.locator('#res-compare').innerText();
+check('the second run says what changed since the first', /Since your last check/.test(cmp) && /0 new/.test(cmp), cmp);
+
+// ---------- stopping ----------
+await win.click('#again');
+await win.waitForTimeout(61000 - (Date.now() % 60000) + 500);
+await win.fill('#address', ADDRESS);
+await win.check('#size-quick');
+await win.check('#consent');
+await win.click('button[type=submit]');
+await win.waitForFunction(() => !document.getElementById('screen-progress').hidden);
+await win.waitForFunction(() => document.getElementById('progress-text').textContent.includes('Now looking at'));
+await win.click('#stop');
+check('stopping is acknowledged in words', (await win.locator('#progress-text').innerText()).includes('Stopping'));
+await win.waitForFunction(() => !document.getElementById('screen-results').hidden || !document.getElementById('screen-home').hidden, null, { timeout: 120000 });
+const afterStop = await visibleScreen();
+check('stopping ends cleanly, with partial results or an explanation', afterStop === 'screen-results' || (await win.locator('#form-error').innerText()).includes('stopped'));
+if (afterStop === 'screen-results') check('a stopped check says it is only part of the picture', await win.locator('#res-stopped').isVisible());
+
+// last, because Playwright waits for a blocked navigation to finish and would stall later clicks
+await win.evaluate(() => { location.href = 'https://example.com/'; });
+await win.waitForTimeout(500);
+check('the window cannot be navigated away from the app', (await win.evaluate(() => location.protocol)) === 'file:');
+
+await app.close();
+server.close();
+await fs.rm(runs, { recursive: true, force: true });
+console.log(`\nApp eval: ${total - fails} of ${total} checks passed.`);
+process.exit(fails ? 1 : 0);
