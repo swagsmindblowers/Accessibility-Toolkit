@@ -38,8 +38,10 @@ await fs.writeFile(photo, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfF
 let fails = 0; let total = 0;
 const check = (name, ok, extra = '') => { total++; if (!ok) { fails++; console.log(`FAIL ${name}${extra ? ': ' + extra : ''}`); } else console.log(`ok   ${name}`); };
 
+// A11Y_APP_BINARY=/path/to/packaged/app tests the built app instead of the source tree.
+const packaged = process.env.A11Y_APP_BINARY;
 const app = await electron.launch({
-  executablePath: electronPath, args: [path.join(here, '..', 'app', 'main.mjs'), '--no-sandbox'], timeout: 60000,
+  executablePath: packaged || electronPath, args: packaged ? ['--no-sandbox'] : [path.join(here, '..', 'app', 'main.mjs'), '--no-sandbox'], timeout: 60000,
   env: { ...process.env, A11Y_APP_TEST: '1', A11Y_NO_SANDBOX: '1', A11Y_RUNS_DIR: runs, A11Y_TEST_PHOTO: photo },
 });
 const win = await app.firstWindow();

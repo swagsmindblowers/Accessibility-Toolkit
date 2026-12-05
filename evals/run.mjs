@@ -220,6 +220,13 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
   await fs.rm(root, { recursive: true, force: true });
 }
 
+// owner guide
+{
+  const guide = await fs.readFile(path.join(here, '..', 'docs', 'for-website-owners.md'), 'utf8');
+  check('owner guide has no em dashes and keeps its "cannot tell you" section', !guide.includes('\u2014') && /## What this cannot tell you/.test(guide));
+  check('owner guide tells people about the Windows warning and does not promise a legal result', /More info/.test(guide) && /Run anyway/.test(guide) && !/\b(guarantee|certif(y|ied)|legally compliant)\b/i.test(guide));
+}
+
 // human-testing session
 {
   const ses = generateSession(results, { now: new Date('2026-12-05T10:00:00Z') });

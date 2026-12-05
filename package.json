@@ -1,14 +1,16 @@
 {
   "name": "a11y-toolkit",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Audit-to-remediation toolkit for charity websites. Wraps axe-core with journeys and custom checks.",
+  "description": "Checks a website for accessibility problems and explains them in plain English.",
   "scripts": {
     "audit": "node scanners/audit.mjs",
     "eval": "node evals/run.mjs",
     "app": "electron app/main.mjs",
-    "eval:app": "xvfb-run -a node evals/app.mjs"
+    "eval:app": "node evals/app-launch.mjs",
+    "dist:win": "electron-builder --win nsis --x64",
+    "dist:linux": "electron-builder --linux AppImage --x64"
   },
   "dependencies": {
     "@axe-core/playwright": "^4.10.0",
@@ -16,10 +18,61 @@
   },
   "main": "app/main.mjs",
   "devDependencies": {
-    "electron": "^45.6.1"
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
   },
   "exports": {
     ".": "./engine/index.mjs",
     "./output": "./engine/output.mjs"
-  }
+  },
+  "productName": "Website Accessibility Check",
+  "author": "a11y-toolkit",
+  "build": {
+    "appId": "org.a11ytoolkit.websitecheck",
+    "productName": "Website Accessibility Check",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "app/**",
+      "engine/**",
+      "scanners/**",
+      "report/**",
+      "session/**",
+      "templates/**",
+      "package.json",
+      "!**/*.md"
+    ],
+    "asarUnpack": [
+      "node_modules/playwright-core/**",
+      "node_modules/axe-core/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Website-Accessibility-Check-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Utility",
+      "artifactName": "Website-Accessibility-Check-${version}.${ext}",
+      "syncDesktopName": true
+    },
+    "executableName": "website-accessibility-check"
+  },
+  "desktopName": "website-accessibility-check.desktop"
 }

@@ -2,6 +2,9 @@
 
 Audit-to-remediation toolkit for charity websites. It wraps free open source scanners and adds the checks they lack.
 
+## For website owners
+No technical knowledge needed: see [docs/for-website-owners.md](docs/for-website-owners.md). The Windows installer is built by the workflow in `.github/workflows/build.yml` (see "Desktop app" below).
+
 ## What it does
 - Crawls a site (same site only, www and non-www treated as one, 500 ms delay, identifiable user agent, honours robots.txt) and runs **axe-core** (WCAG 2.0 to 2.2 A and AA plus best practice) on each page.
 - Adds checks axe does not make: keyboard journey (tab order, focus visibility, traps, skip link), reflow at 320px, text-spacing clipping, vague link text, placeholder-only form labels, video without captions track, autoplay media, motion handling, rough reading level, PDF links.
@@ -35,6 +38,17 @@ Reading level is only worked out when a page has at least 300 words of main text
 
 Only run it on sites you own or have permission to test.
 
+## Desktop app
+    npm install
+    npm run app            # run the app from source
+    npm run eval:app       # drive the real app: keyboard only, axe on every screen, 200% and 400% zoom, a full check, PDF, human session
+    npm run dist:win       # build the Windows installer (run this on Windows; it needs Wine anywhere else)
+    npm run dist:linux     # build a Linux AppImage (used for testing)
+
+Windows is the first supported platform. The installer is not signed unless `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` are set (see the workflow), so Windows will show a "protected your PC" screen on first run. The app does not bundle a browser: it uses Google Chrome or Microsoft Edge, which Windows 10 and 11 include. Set `A11Y_APP_BINARY` to test a built app with `npm run eval:app`.
+
+Results are saved to `Documents/Accessibility Checks/<site>-<date>/`: `report.html`, `report.md`, `results.json`, `session.json` (the human-testing steps and answers) and `screenshots/`.
+
 ## Use the engine from your own code
 The command line is a thin wrapper around `engine/index.mjs`, which the desktop app and any hosted service will use too.
 
@@ -55,7 +69,10 @@ Runs the scanner against `evals/broken-site` and checks it finds a list of known
 `.claude/agents/a11y-auditor.md` is a Claude Code subagent that runs the scan, triages, fixes, re-tests and drafts the statement. Open this folder in Claude Code and ask: "Use the a11y-auditor to audit <url>".
 
 ## Layout
-    engine/     index.mjs (runAudit), enrich.mjs (method, confidence, scope), output.mjs
+    app/        Electron desktop app (main, preload, ui/)
+session/    human-testing session: generate.mjs, store.mjs
+report/     html.mjs (the report owners open)
+engine/     index.mjs (runAudit), enrich.mjs (method, confidence, scope), output.mjs
 scanners/   audit.mjs (command line), crawl.mjs (link, sitemap and URL rules), checks.mjs (custom checks),
             evidence.mjs (selectors, snippets, third-party detection), triage.mjs, report.mjs
     templates/  manual-checklist.md, accessibility-statement.md

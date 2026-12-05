@@ -1,0 +1,58 @@
+# Tests on Windows and Linux, then builds the Windows installer on a real Windows machine.
+# The installer is attached to the run as "windows-installer". It is NOT signed unless the two secrets below exist.
+# To sign: add repository secrets WIN_CSC_LINK (the certificate, as a link or base64) and WIN_CSC_KEY_PASSWORD.
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run eval
+        env: { A11Y_NO_SANDBOX: '1' }
+      - run: npm run eval:app
+
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run eval
+      - run: npm run eval:app
+
+  build-windows:
+    needs: [test-windows]
+    runs-on: windows-latest
+    env:
+      HAS_CERT: ${{ secrets.WIN_CSC_LINK != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Build the installer (signed)
+        if: env.HAS_CERT == 'true'
+        run: npm run dist:win
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      - name: Build the installer (not signed)
+        if: env.HAS_CERT != 'true'
+        run: npm run dist:win
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/Website-Accessibility-Check-Setup-*.exe
+          if-no-files-found: error
