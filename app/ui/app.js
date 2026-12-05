@@ -90,7 +90,7 @@ function onEvent(ev) {
     $('bar').value = doneCount;
     if (doneCount % 5 === 0 && doneCount > 0) announce(`${doneCount} pages checked.`);
   } else if (ev.type === 'finished') {
-    if (ev.empty) { show('home', ev.message); showError('form', ev.message); loadRuns(); return; }
+    if (ev.empty) { loadRuns().then(() => { show('home', ev.message); showError('form', ev.message); }); return; }
     currentDir = ev.dir;
     showResults(ev.summary, true);
   } else if (ev.type === 'error') {
@@ -130,7 +130,7 @@ $('save-pdf').addEventListener('click', async () => {
   try { const r = await window.a11y.savePdf(currentDir); $('res-message').textContent = r.ok ? 'The PDF is saved in the results folder as report.pdf.' : 'The PDF could not be made.'; }
   catch { $('res-message').textContent = 'The PDF could not be made.'; }
 });
-$('again').addEventListener('click', () => { loadRuns(); show('home'); });
+$('again').addEventListener('click', async () => { await loadRuns(); show('home'); });
 $('start-session').addEventListener('click', openSession);
 
 // ---------- human session ----------
