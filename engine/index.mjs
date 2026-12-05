@@ -1,0 +1,304 @@
+// The audit engine. No console output, no process.argv, no process.exit: everything goes through `config`,
+// `onEvent` and the return value, so the command line, the desktop app and a hosted service can all drive it.
+//
+// config: {
+//   target: 'https://example.org'        start address (crawl mode), or
+//   urls: ['https://...', ...]           explicit list (no crawling),
+//   maxPages = 12, delay = 500 (ms), sitemap = false, keepQuery = false, debug = false,
+//   chromePath, noSandbox, signal (AbortSignal to cancel)
+// }
+// onEvent({ type }): 'log' | 'debug' | 'page-start' | 'page-done' | 'page-failed'
+// returns { target, started, cancelled, crawl, pages, issues, thirdPartyIssues }
+import { chromium } from 'playwright-core';
+import AxeBuilder from '@axe-core/playwright';
+import { runCustomChecks } from '../scanners/checks.mjs';
+import { personasFor, severityFor, wcagFromTags } from '../scanners/triage.mjs';
+import { aggregate } from '../scanners/report.mjs';
+import { inPageArgs } from '../scanners/evidence.mjs';
+import {
+  classifyLink, pageKey, parentSections, parseRobots, parseSitemap, roundRobinBySection, sameSite, sectionOf, siteKey,
+} from '../scanners/crawl.mjs';
+
+const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
+const MAX_EVIDENCE = 5;
+
+export async function runAudit(config, onEvent = () => {}) {
+  const explicitUrls = config.urls && config.urls.length ? config.urls : null;
+  const target = explicitUrls ? explicitUrls[0] : config.target;
+  if (!target || !/^https?:\/\//.test(target)) throw new Error('A web address starting with http:// or https:// is needed.');
+  const debug = !!config.debug;
+  const keepQuery = !!config.keepQuery;
+  const useSitemap = !!config.sitemap;
+  const delay = config.delay ?? 500;
+  // With an explicit URL list every listed page is scanned unless maxPages is given. When crawling, the default is 12.
+  const maxPages = config.maxPages ?? (explicitUrls ? Infinity : 12);
+  const signal = config.signal;
+  const siteUrl = target;
+  const started = new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+
+  const sandboxOff = config.noSandbox ?? !!process.env.A11Y_NO_SANDBOX;
+  const launchArgs = sandboxOff ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
+  const chromePath = config.chromePath || process.env.A11Y_CHROME_PATH;
+  // Try, in order: an explicit path, an installed Chrome, then the Chromium that ships with Playwright.
+  const attempts = chromePath
+    ? [{ executablePath: chromePath }]
+    : [{ channel: 'chrome' }, {}];
+  let browser = null;
+  let launchError = null;
+  for (const a of attempts) {
+    try { browser = await chromium.launch({ args: launchArgs, ...a }); break; } catch (e) { launchError = e; }
+  }
+  if (!browser) {
+    const err = new Error('Could not start a browser. Install Google Chrome and try again.\n' + (launchError && launchError.message));
+    err.code = 'NO_BROWSER';
+    throw err;
+  }
+  try {
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    userAgent: 'Mozilla/5.0 (compatible; a11y-toolkit audit; +accessibility review)',
+  });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const log = (m) => onEvent({ type: 'log', message: m });
+  const dbg = (m) => { if (debug) onEvent({ type: 'debug', message: m }); };
+
+  async function fetchText(url) {
+    try {
+      const r = await context.request.get(url, { timeout: 15000 });
+      return { status: r.status(), body: await r.text() };
+    } catch (e) { return { status: 0, body: '', error: e.message }; }
+  }
+
+  // ---- crawl state ----
+  const seen = new Map();        // pageKey -> first URL we heard about
+  const pending = new Map();     // pageKey -> queue entry not yet fetched
+  const queue = [];
+  const scannedKeys = new Set();
+  const keyOpts = { keepQuery: explicitUrls ? true : keepQuery };
+  const skipped = {};            // reason -> Set of URLs
+  const otherSites = {};         // host -> number of distinct links
+  const variants = new Map();    // pageKey -> { kept, variants: Set }
+  const note = (reason, what) => { (skipped[reason] ||= new Set()).add(what); };
+
+  function enqueue(url, where = 'link') {
+    const key = pageKey(url, keyOpts);
+    const entry = { url, key, src: where };
+    queue.push(entry);
+    pending.set(key, entry);
+    seen.set(key, url);
+    dbg(`QUEUED (${where}): ${url}`);
+  }
+
+  // Which page to scan next. With a small --max-pages, scanning in discovery order spends the whole budget on the
+  // first few menu sections or on one big section (30 news posts). Instead: pick from the top-level section
+  // (/about-us, /news-events, ...) with the fewest pages scanned so far, prefer pages found through links over
+  // pages only listed in the sitemap, then keep discovery order.
+  const sectionCounts = new Map();
+  function pickNext() {
+    if (explicitUrls) return queue.shift();
+    let best = 0;
+    let bestScore = null;
+    const parents = parentSections([...seen.values()]);
+    queue.forEach((e, i) => {
+      const score = [sectionCounts.get(sectionOf(e.url, parents)) || 0, e.src === 'sitemap' ? 1 : 0, i];
+      if (!bestScore || score[0] < bestScore[0]
+        || (score[0] === bestScore[0] && (score[1] < bestScore[1] || (score[1] === bestScore[1] && score[2] < bestScore[2])))) {
+        best = i; bestScore = score;
+      }
+    });
+    return queue.splice(best, 1)[0];
+  }
+
+  let robots = { sitemaps: [], isDisallowed: () => false };
+  const sitemapInfo = { requested: useSitemap, source: null, found: 0, tried: [] };
+
+  if (explicitUrls) {
+    for (const u of explicitUrls) if (!seen.has(pageKey(u, keyOpts))) enqueue(u, 'url list');
+  } else {
+    enqueue(siteUrl, 'start');
+    const origin = new URL(siteUrl).origin;
+    const r = await fetchText(new URL('/robots.txt', origin).href);
+    if (r.status === 200 && /user-agent/i.test(r.body)) { robots = parseRobots(r.body); dbg(`robots.txt read: ${robots.sitemaps.length} sitemap line(s)`); }
+    await sleep(delay);
+
+    if (useSitemap) {
+      const visited = new Set();
+      const urls = [];
+      const visit = async (u, depth) => {
+        if (visited.has(u) || depth > 3 || visited.size > 60) return;
+        if (!sameSite(u, siteUrl)) { dbg(`sitemap link on another site, not fetched: ${u}`); return; }
+        visited.add(u);
+        const res = await fetchText(u);
+        sitemapInfo.tried.push({ url: u, status: res.status });
+        const sm = res.status === 200 ? parseSitemap(res.body) : { kind: null, locs: [] };
+        if (!sm.kind) { log(`  sitemap: ${u} -> ${res.status === 200 ? 'not a sitemap (web page)' : 'HTTP ' + res.status}`); await sleep(delay); return; }
+        log(`  sitemap: ${u} -> ${sm.kind} with ${sm.locs.length} entries`);
+        await sleep(delay);
+        if (sm.kind === 'index') for (const loc of sm.locs) await visit(loc, depth + 1);
+        else urls.push(...sm.locs);
+      };
+      const roots = [new URL('/sitemap.xml', origin).href, ...robots.sitemaps];
+      for (const root of [...new Set(roots)]) {
+        const before = urls.length;
+        await visit(root, 0);
+        if (urls.length > before && !sitemapInfo.source) sitemapInfo.source = root;
+      }
+      const uniqueUrls = [...new Set(urls)];
+      sitemapInfo.found = uniqueUrls.length;
+      // (The order is decided later by pickNext, which spreads the budget across sections.)
+      for (const u of roundRobinBySection(uniqueUrls)) {
+        const c = classifyLink(u, siteUrl, { siteUrl, seen, keepQuery: keyOpts.keepQuery, isDisallowed: robots.isDisallowed });
+        dbg(`sitemap entry ${c.reason}: ${u}`);
+        if (c.reason === 'queue') enqueue(c.href, 'sitemap');
+        else note(c.reason, u);
+      }
+      if (!sitemapInfo.found) log('  sitemap: none found, relying on links only');
+    }
+  }
+
+  const pages = [];
+  const failures = [];
+
+  // Judge whether each axe node sits in or under a third-party widget (map, embed, other site's iframe).
+  async function thirdPartyFlags(page, nodeTargets, site) {
+    if (!nodeTargets.length) return [];
+    return page.evaluate(({ targets, a }) => {
+      const H = new Function('return (' + a.src + ')')()(a.site, a.tp, a.maxSnippet);
+      return targets.map((t) => {
+        try {
+          const sel = Array.isArray(t[0]) ? t[0][t[0].length - 1] : t[0];
+          const el = document.querySelector(sel);
+          if (!el) return false;
+          // t.length > 1 means the node lives inside a frame: judge by who serves that frame
+          if (t.length > 1) return el.tagName === 'IFRAME' ? H.frameIsThirdParty(el) : false;
+          return H.isThirdParty(el);
+        } catch { return false; }
+      });
+    }, { targets: nodeTargets, a: inPageArgs(site) });
+  }
+
+  while (queue.length && pages.length < maxPages && !(signal && signal.aborted)) {
+    const entry = pickNext();
+    pending.delete(entry.key);
+    const url = entry.url;
+    const page = await context.newPage();
+    try {
+      const resp = await page.goto(url, { waitUntil: 'networkidle', timeout: 30000 })
+        .catch(() => page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }));
+      if (!resp || resp.status() >= 400) throw new Error(`HTTP ${resp ? resp.status() : 'none'}`);
+      // Always work from where the browser actually landed (a www address may redirect to non-www, or the reverse)
+      const landed = page.url();
+      dbg(`requested ${url} -> landed on ${landed}`);
+      if (!explicitUrls && !sameSite(landed, siteUrl)) throw new Error(`redirected to another site (${new URL(landed).origin}), not scanned`);
+      const landedKey = pageKey(landed, keyOpts);
+      if (scannedKeys.has(landedKey)) { dbg(`redirected to a page already scanned: ${landed}`); continue; }
+      scannedKeys.add(landedKey);
+      { const sec = sectionOf(landed, parentSections([...seen.values()])); sectionCounts.set(sec, (sectionCounts.get(sec) || 0) + 1); }
+      if (!seen.has(landedKey)) seen.set(landedKey, landed);
+      onEvent({ type: 'page-start', index: pages.length + 1, max: Number.isFinite(maxPages) ? maxPages : null, url: landed });
+
+      // discover links first, before checks change page state
+      if (!explicitUrls) {
+        const links = await page.$$eval('a[href]', (as) => as.map((a) => a.getAttribute('href')));
+        const ctx = { siteUrl, seen, keepQuery: keyOpts.keepQuery, isDisallowed: robots.isDisallowed };
+        for (const h of links) {
+          const c = classifyLink(h, landed, ctx);
+          if (c.reason === 'queue') { enqueue(c.href, 'link'); continue; }
+          if (c.reason === 'other-site') { note('other-site', h); (otherSites[c.detail] ||= new Set()).add(new URL(h, landed).href); }
+          else if (c.reason === 'query-variant' || c.reason === 'already-seen') {
+            if (c.reason === 'query-variant') {
+              const v = variants.get(c.key) || { kept: c.first, variants: new Set() };
+              v.variants.add(c.href); variants.set(c.key, v);
+              // prefer the plain address over a query-string variant if the variant is still waiting in the queue
+              const waiting = pending.get(c.key);
+              if (waiting && new URL(waiting.url).search && !new URL(c.href).search) {
+                dbg(`  swapping queued ${waiting.url} for plain ${c.href}`);
+                waiting.url = c.href; seen.set(c.key, c.href);
+              }
+            }
+          } else note(c.reason, h);
+          dbg(`${c.reason === 'queue' ? 'QUEUED' : c.reason}${c.reason === 'other-site' ? ' (' + c.detail + ')' : ''}${c.first ? ' of ' + c.first : ''}: ${h}`);
+        }
+      }
+
+      const site = siteKey(landed);
+      const axe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+
+      // Classify every axe node as site-owned or third-party in one round trip
+      const nodeRefs = [];
+      for (const v of axe.violations) v.nodes.forEach((n, i) => nodeRefs.push({ v, i, t: n.target }));
+      const incompleteRefs = [];
+      for (const v of axe.incomplete) v.nodes.forEach((n, i) => incompleteRefs.push({ v, i, t: n.target }));
+      const flags = await thirdPartyFlags(page, [...nodeRefs, ...incompleteRefs].map((r) => r.t), site);
+      nodeRefs.forEach((r, k) => { r.tp = flags[k]; });
+      incompleteRefs.forEach((r, k) => { r.tp = flags[nodeRefs.length + k]; });
+
+      const violations = [];
+      const thirdParty = [];
+      for (const v of axe.violations) {
+        const mine = v.nodes.filter((_, i) => !nodeRefs.find((r) => r.v === v && r.i === i).tp);
+        const theirs = v.nodes.filter((_, i) => nodeRefs.find((r) => r.v === v && r.i === i).tp);
+        const ev = (ns) => ns.slice(0, MAX_EVIDENCE).map((n) => ({ selector: n.target.flat().join(' '), html: n.html.replace(/\s+/g, ' ').slice(0, 200) }));
+        const base = {
+          id: v.id, help: v.help, helpUrl: v.helpUrl, impact: v.impact,
+          severity: severityFor(v.impact), personas: personasFor(v.id, v.tags), wcag: wcagFromTags(v.tags),
+        };
+        if (mine.length) {
+          const elements = ev(mine);
+          violations.push({ ...base, nodes: mine.length, elements, url: landed,
+            example: `${elements[0].selector}: ${elements[0].html.slice(0, 160)}` });
+        }
+        if (theirs.length) thirdParty.push({ source: 'axe', ...base, title: v.help, url: landed, count: theirs.length, elements: ev(theirs) });
+      }
+      const needsReview = [];
+      let needsReviewThirdParty = 0;
+      for (const v of axe.incomplete) {
+        const n = v.nodes.filter((_, i) => !incompleteRefs.find((r) => r.v === v && r.i === i).tp).length;
+        needsReviewThirdParty += v.nodes.length - n;
+        if (n) needsReview.push({ id: v.id, help: v.help, nodes: n });
+      }
+
+      const custom = await runCustomChecks(page, { site });
+      for (const f of custom.thirdParty) thirdParty.push({ source: 'custom', ...f });
+      const v = variants.get(entry.key);
+      pages.push({
+        url: landed, requestedUrl: landed === url ? undefined : url, title: await page.title(),
+        queryVariantsCollapsed: v ? [...v.variants] : [],
+        axe: { violations, needsReview, needsReviewThirdParty, passes: axe.passes.length },
+        custom: custom.findings, thirdParty, meta: custom.meta,
+      });
+      onEvent({ type: 'page-done', index: pages.length, url: landed });
+    } catch (e) {
+      failures.push({ url, error: e.message });
+      onEvent({ type: 'page-failed', url, error: e.message });
+    } finally {
+      await page.close();
+    }
+    if (delay) await sleep(delay);
+  }
+
+  // refresh variant lists on pages now that the whole crawl is done
+  for (const p of pages) {
+    const v = variants.get(pageKey(p.url, keyOpts));
+    p.queryVariantsCollapsed = v ? [...v.variants] : [];
+  }
+  for (const p of pages) for (const v of p.axe.violations) v.title = v.help;
+  const { issues, thirdPartyIssues } = aggregate(pages);
+  const notScanned = queue.length;
+  const crawl = {
+    mode: explicitUrls ? 'url-list' : 'crawl',
+    maxPages: Number.isFinite(maxPages) ? maxPages : null,
+    keepQuery: keyOpts.keepQuery,
+    sitemap: sitemapInfo,
+    stillQueuedWhenStopped: notScanned,
+    skipped: Object.fromEntries(Object.entries(skipped).map(([k, s]) => [k, s.size])),
+    otherSites: Object.fromEntries(Object.entries(otherSites).map(([k, s]) => [k, s.size])),
+    failures,
+  };
+
+  return { target, started, cancelled: !!(signal && signal.aborted), crawl, pages, issues, thirdPartyIssues };
+  } finally {
+    await browser.close();
+  }
+
+}

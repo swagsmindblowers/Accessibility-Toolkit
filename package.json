@@ -11,5 +11,10 @@
   "dependencies": {
     "@axe-core/playwright": "^4.10.0",
     "playwright-core": "^1.48.0"
+  },
+  "main": "engine/index.mjs",
+  "exports": {
+    ".": "./engine/index.mjs",
+    "./output": "./engine/output.mjs"
   }
 }

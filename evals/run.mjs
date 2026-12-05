@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { runAudit } from '../engine/index.mjs';
 import { classifyLink, pageKey, parseRobots, parseSitemap, parseUrlList, roundRobinBySection, sectionOf, siteKey } from '../scanners/crawl.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -161,6 +162,16 @@ const claims = report.split('\n')
   .filter((l) => !l.startsWith('> This is an automated') && !l.startsWith('- Whether PDFs')).join('\n');
 check('report never says the site is accessible or compliant', !/\b(is|are) (fully |now )?(accessible|compliant|conformant|wcag)/i.test(claims));
 check('report has no em dashes', !report.includes('\u2014'));
+
+// engine contract: the app and a hosted service rely on these
+{
+  let threw = false;
+  try { await runAudit({ target: 'not a web address' }); } catch { threw = true; }
+  check('engine rejects an invalid address instead of exiting the process', threw);
+  const ac = new AbortController(); ac.abort();
+  const res = await runAudit({ target: 'http://127.0.0.1:9/', delay: 0, signal: ac.signal });
+  check('engine honours a cancel signal and returns what it has', res.cancelled === true && res.pages.length === 0);
+}
 
 console.log(`Eval (crawl, evidence, third-party, reading level): ${total - fails} of ${total} checks passed.`);
 process.exit(missed || fails ? 1 : 0);
