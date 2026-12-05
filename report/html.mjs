@@ -1,0 +1,155 @@
+// The report an owner opens: one self-contained HTML file (styles and pictures inline).
+// It is built to the standard it checks: real headings, a skip link, table headers, dark text on a light page,
+// links underlined, and meaning never carried by colour alone.
+import { CANNOT_TELL } from '../scanners/report.mjs';
+import { SEVERITY_ORDER } from '../scanners/triage.mjs';
+import { plainFor, topThree } from '../engine/plain.mjs';
+
+const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const PERSONA = {
+  blind: 'people who use screen readers',
+  'low-vision': 'people with low vision',
+  motor: 'people who cannot use a mouse or have limited movement',
+  deaf: 'deaf and hard of hearing people',
+  cognitive: 'people with learning disabilities, dyslexia or attention difficulties',
+  language: 'people reading in a second language',
+};
+const SEVERITY_WORDS = { Critical: 'Fix first', High: 'Serious', Medium: 'Moderate', Low: 'Minor', Advisory: 'A person needs to decide' };
+const METHOD_WORDS = {
+  rule: 'Found by a fixed test.',
+  heuristic: 'Found by a measurement that can be wrong. Please check it by eye.',
+  ai: 'Judged by an AI model. Please check it.',
+  'needs-person': 'Only a person can decide this.',
+};
+const SCOPE_WORDS = {
+  'site-wide': 'It shows up on most pages, so it is probably one shared cause such as the header, footer or stylesheet. Fixing it once may clear it everywhere.',
+  repeated: 'It shows up on several pages, probably from one template or component.',
+  page: 'It shows up on one or two pages.',
+};
+const CMS_NAMES = { wordpress: 'WordPress', wix: 'Wix', squarespace: 'Squarespace', shopify: 'Shopify' };
+const RESULT_WORDS = { worked: 'It worked', 'did-not-work': 'It did not work', 'could-not-do': 'Could not be done' };
+
+const CSS = `
+:root{--ink:#1a1a1a;--paper:#ffffff;--soft:#f3f4f6;--line:#767676;--link:#0b3d91;--warn:#fff4d6}
+*{box-sizing:border-box}
+body{font:1.0625rem/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--paper);margin:0}
+.skip{position:absolute;left:-999px;top:0;background:var(--ink);color:#fff;padding:.5rem 1rem}
+.skip:focus{left:0;z-index:10}
+header,main,footer{max-width:60rem;margin:0 auto;padding:0 1rem}
+a{color:var(--link);text-decoration:underline}
+a:focus,summary:focus,button:focus{outline:3px solid var(--ink);outline-offset:2px}
+h1{font-size:2rem;line-height:1.2;margin:1.5rem 0 .5rem}
+h2{font-size:1.5rem;margin:2.5rem 0 .75rem;border-top:2px solid var(--line);padding-top:1rem}
+h3{font-size:1.2rem;margin:1.5rem 0 .25rem}
+.note{background:var(--warn);border:2px solid var(--ink);padding:.75rem 1rem;margin:1rem 0}
+.card{border:2px solid var(--ink);padding:.5rem 1rem 1rem;margin:1rem 0}
+.tag{display:inline-block;border:2px solid var(--ink);padding:0 .5rem;font-weight:700;margin-right:.5rem}
+table{border-collapse:collapse;width:100%;margin:1rem 0}
+th,td{border:1px solid var(--line);padding:.5rem;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+a,small,summary,h1,h2,h3,h4{overflow-wrap:anywhere}
+th{background:var(--soft)}
+code,pre{font:.9rem/1.4 ui-monospace,Consolas,monospace;background:var(--soft);word-break:break-word;white-space:pre-wrap}
+img{max-width:100%;height:auto;border:1px solid var(--line)}
+details{margin:.5rem 0}
+summary{cursor:pointer;font-weight:600}
+@media print{.skip{display:none}details>*{display:block}a{color:inherit}}
+`;
+
+function list(items) { return items.length ? `<ul>${items.map((i) => `<li>${i}</li>`).join('')}</ul>` : ''; }
+
+function issueCard(i, cms, level = 3) {
+  const p = plainFor(i.key, i.title);
+  const who = (i.personas || []).map((x) => PERSONA[x]).filter(Boolean);
+  const steps = cms && p.cms && p.cms[cms] ? `<p><strong>On ${CMS_NAMES[cms]}:</strong> ${esc(p.cms[cms])}</p>` : '';
+  return `<div class="card"><h${level}><span class="tag">${esc(SEVERITY_WORDS[i.severity] || i.severity)}</span>${esc(p.title)}</h${level}>
+${p.what ? `<p>${esc(p.what)}</p>` : ''}
+<p><strong>What to do:</strong> ${esc(p.fix)}</p>${steps}
+${who.length ? `<p><strong>Who it affects:</strong> ${esc(who.join(', '))}.</p>` : ''}
+<p>Found on ${i.pages.size ?? i.pages.length} page${(i.pages.size ?? i.pages.length) === 1 ? '' : 's'}. ${i.scope && i.scope !== 'page' ? esc(SCOPE_WORDS[i.scope]) : ''}
+${esc(METHOD_WORDS[i.method] || '')}</p></div>`;
+}
+
+// opts: { results, comparison?, session?, shots? (Map page url -> data URI), maxShots = 40 }
+export function renderHtmlReport({ results, comparison = null, session = null, shots = new Map(), maxShots = 40 }) {
+  const { issues, thirdPartyIssues, pages, crawl } = results;
+  const site = (() => { try { return new URL(results.target).hostname; } catch { return results.target; } })();
+  const cms = results.cms;
+  const real = issues.filter((i) => !i.advisory);
+  const advisory = issues.filter((i) => i.advisory);
+  const top = topThree(issues).map((t) => issues.find((i) => i.key === t.key));
+  const out = [];
+  out.push(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Accessibility check for ${esc(site)}</title><style>${CSS}</style></head><body>
+<a class="skip" href="#main">Skip to the report</a>
+<header><h1>Accessibility check for ${esc(site)}</h1>
+<p>Run ${esc(results.started)}. ${pages.length} page${pages.length === 1 ? '' : 's'} checked${cms ? `. The site looks like it is built on ${esc(CMS_NAMES[cms])}` : ''}.</p>
+<p class="note" role="note"><strong>Please read this first.</strong> This is an automated check. It finds some real problems and misses many others. It does not show that the site is accessible or that it meets any standard, and it must not be used to say so.</p></header><main id="main">`);
+
+  out.push(`<h2 id="top">The ${top.length} thing${top.length === 1 ? '' : 's'} that matter most</h2>`);
+  out.push(top.length ? `<p>These are chosen by how badly they block people and how much of the site they touch.</p>` : '<p>No serious problems were found by the tests that ran. That does not mean there are none.</p>');
+  top.forEach((i) => out.push(issueCard(i, cms, 3)));
+
+  if (comparison) {
+    out.push(`<h2 id="changes">What has changed since last time</h2>
+<p>Compared on the ${comparison.pagesCompared} page${comparison.pagesCompared === 1 ? '' : 's'} checked both times.</p>
+<ul><li><strong>${comparison.fixed}</strong> problem${comparison.fixed === 1 ? '' : 's'} no longer found.</li>
+<li><strong>${comparison.new}</strong> new problem${comparison.new === 1 ? '' : 's'}.</li>
+<li><strong>${comparison.remaining}</strong> still there.</li></ul>
+<p>A problem that is no longer found may still be there if the test did not look at the same part of the page, so please check anything you were told was fixed.</p>`);
+  }
+
+  out.push('<h2 id="all">All the problems found, most serious first</h2>');
+  for (const sev of SEVERITY_ORDER.filter((s) => s !== 'Advisory')) {
+    const g = real.filter((i) => i.severity === sev);
+    if (!g.length) continue;
+    out.push(`<h3>${esc(SEVERITY_WORDS[sev])} (${g.length})</h3>`);
+    g.forEach((i) => out.push(issueCard(i, cms, 4)));
+  }
+  if (!real.length) out.push('<p>None were found by the tests that ran.</p>');
+
+  if (advisory.length || (crawl && crawl.failures && crawl.failures.length)) {
+    out.push('<h2 id="person">Things a person needs to check</h2><p>The tool cannot decide these. Please look at them yourself.</p>');
+    advisory.forEach((i) => out.push(issueCard(i, cms, 3)));
+    for (const f of (crawl && crawl.failures) || []) out.push(`<p>Could not check <a href="${esc(f.url)}">${esc(f.url)}</a>: ${esc(f.error)}. If this is a link on your site, it may be broken.</p>`);
+  }
+
+  if (thirdPartyIssues.length) {
+    out.push(`<h2 id="third">Problems inside content from other companies</h2>
+<p>These sit inside things like an embedded map, video player or social feed. You usually cannot change that code. You can choose a different widget, check its settings, tell the supplier, and make sure the same information (such as your address and opening hours) is also on the page as plain text. They still affect real visitors.</p>`);
+    thirdPartyIssues.forEach((i) => out.push(issueCard(i, null, 3)));
+  }
+
+  if (session && session.steps && session.steps.length) {
+    const done = session.steps.filter((s) => s.result);
+    out.push(`<h2 id="confirmed">Confirmed by a person</h2>
+<p>These steps were tried by a person on ${esc(session.date || 'an earlier date')}. ${done.length} of ${session.steps.length} were completed. This is the only part of the report that records human testing.</p>
+<table><caption>Human testing results</caption><thead><tr><th scope="col">Step</th><th scope="col">Result</th><th scope="col">Notes</th></tr></thead><tbody>
+${session.steps.map((s) => `<tr><th scope="row">${esc(s.title)}</th><td>${esc(RESULT_WORDS[s.result] || 'Not done yet')}</td><td>${esc(s.notes || '')}</td></tr>`).join('')}
+</tbody></table>`);
+  }
+
+  out.push(`<h2 id="pages">Pages checked</h2><table><caption>Every page the tool checked</caption><thead><tr><th scope="col">Page</th><th scope="col">Problems</th><th scope="col">Reading level of main text</th></tr></thead><tbody>`);
+  for (const p of pages) {
+    const r = p.meta && p.meta.readability;
+    const rl = !r ? 'Not available' : r.scored ? `School grade about ${esc(r.grade)} (${r.words} words). A rough guide only.` : r.reason === 'list-like' ? `Not scored (${r.words} words, mostly a list)` : `Not scored (${r.words} words, too few to mean anything)`;
+    out.push(`<tr><th scope="row"><a href="${esc(p.url)}">${esc(p.title || p.url)}</a><br><small>${esc(p.url)}</small></th><td>${p.axe.violations.length + p.custom.length}</td><td>${rl}</td></tr>`);
+  }
+  out.push('</tbody></table>');
+  const withShots = pages.filter((p) => shots.has(p.url)).slice(0, maxShots);
+  if (withShots.length) {
+    out.push('<h3>What the checker saw</h3>');
+    for (const p of withShots) out.push(`<details><summary>${esc(p.title || p.url)}</summary><img src="${shots.get(p.url)}" alt="Screenshot of the top of the page titled ${esc(p.title || p.url)}, as it looked to the checker."></details>`);
+    if (pages.length > withShots.length) out.push(`<p>Pictures are included for ${withShots.length} of ${pages.length} pages to keep this file small.</p>`);
+  }
+
+  out.push('<h2 id="dev">Technical details for your developer</h2><p>You do not need to read this part. Send it to whoever looks after your website.</p>');
+  for (const i of [...real, ...advisory, ...thirdPartyIssues]) {
+    if (!i.evidence || !i.evidence.length) continue;
+    out.push(`<details><summary>${esc(plainFor(i.key, i.title).title)} (${esc(i.key)})</summary>${list(i.evidence.map((e) => `<a href="${esc(e.url)}">${esc(e.url)}</a><br>Selector: <code>${esc(e.selector)}</code><br>HTML: <code>${esc(e.html)}</code>${e.note ? `<br>${esc(e.note)}` : ''}`))}</details>`);
+  }
+
+  out.push(`<h2 id="cannot">What this cannot tell you</h2>${list(CANNOT_TELL.map(esc))}
+<p>Please do a human check before publishing any accessibility statement, and ask people who use assistive technology to try your key pages.</p></main>
+<footer><p>Made by a11y-toolkit. This report is a starting point, not a certificate.</p></footer></body></html>`);
+  return out.join('\n');
+}

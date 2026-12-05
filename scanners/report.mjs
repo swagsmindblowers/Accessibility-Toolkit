@@ -3,6 +3,18 @@ import { scopeFor } from '../engine/enrich.mjs';
 
 const rank = (s) => SEVERITY_ORDER.indexOf(s);
 
+// Shown in every report, in every format. Do not shorten or remove.
+export const CANNOT_TELL = [
+  'Whether alt text, link text and headings are meaningful, or only present.',
+  'How the site sounds in a screen reader (NVDA, JAWS, VoiceOver, TalkBack).',
+  'Whether video and audio have accurate captions or transcripts.',
+  'Whether the content is understandable to people with learning disabilities, dyslexia or limited English. The reading-level check is a rough number, not a plain-language review.',
+  'Anything behind a login, or states that need specific input (error messages, modals, multi-step forms) unless a journey was scripted for them.',
+  'Whether PDFs and other documents are accessible.',
+  'Pages that were not scanned. Only the pages listed above were tested.',
+  'Problems inside third-party widgets such as embedded maps, which are listed apart from the main issues but still affect real visitors.',
+];
+
 const MAX_EVIDENCE = 5;
 
 function addEvidence(issue, url, elements) {
@@ -173,14 +185,7 @@ export function renderReport({ target, started, pages, issues, thirdPartyIssues 
   L.push('', 'Reading level is only scored when a page has at least 300 words of main text. It is a rough guide, not a plain-language review.', '');
 
   L.push('## What this cannot tell you', '');
-  L.push('- Whether alt text, link text and headings are meaningful, or only present.');
-  L.push('- How the site sounds in a screen reader (NVDA, JAWS, VoiceOver, TalkBack).');
-  L.push('- Whether video and audio have accurate captions or transcripts.');
-  L.push('- Whether the content is understandable to people with learning disabilities, dyslexia or limited English. The reading-level check is a rough number, not a plain-language review.');
-  L.push('- Anything behind a login, or states that need specific input (error messages, modals, multi-step forms) unless a journey was scripted for them.');
-  L.push('- Whether PDFs and other documents are accessible.');
-  L.push('- Pages that were not scanned. Only the pages listed above were tested.');
-  L.push('- Problems inside third-party widgets such as embedded maps, which are listed apart from the main issues but still affect real visitors.');
+  for (const t of CANNOT_TELL) L.push(`- ${t}`);
   L.push('', 'Use `templates/manual-checklist.md` for the human pass before publishing any accessibility statement.', '');
   return L.join('\n');
 }

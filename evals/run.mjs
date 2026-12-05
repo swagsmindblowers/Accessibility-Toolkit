@@ -2,6 +2,9 @@
 // Also checks crawling (www links, query-string duplicates, sitemap, URL list), evidence,
 // third-party separation and the reading-level rules.
 import http from 'node:http';
+import { chromium } from 'playwright-core';
+import AxeBuilder from '@axe-core/playwright';
+import { pathToFileURL } from 'node:url';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -42,7 +45,7 @@ const outList = path.join(here, '..', 'out-eval-urls');
 const listFile = path.join(here, '..', 'out-eval-urls.txt');
 await fs.writeFile(listFile, `# explicit list\n${ORIGIN()}/short.html\n\n${ORIGIN()}/search.html?q=a\n${ORIGIN()}/search.html?q=b\n`);
 
-let code = await run([ORIGIN() + '/', '--sitemap', '--max-pages', '20'], outCrawl);
+let code = await run([ORIGIN() + '/', '--sitemap', '--max-pages', '20', '--screenshots'], outCrawl);
 if (code === 0) code = await run([ORIGIN() + '/', '--keep-query', '--max-pages', '20', '--concurrency', '3'], outKeep);
 if (code === 0) code = await run(['--urls', listFile], outList);
 if (code === 0) code = await run([ORIGIN() + '/', '--max-pages', '2'], outOrder);
@@ -218,6 +221,31 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
   const cmp = compareRuns(results, edited);
   check('compare: a removed finding is "fixed", an added one is "new", a dropped page is not counted as fixed',
     cmp.fixed === 1 && cmp.new === 1 && cmp.pagesOnlyBefore === 1 && cmp.pagesCompared === results.pages.length - 1, JSON.stringify(cmp));
+}
+
+// HTML report
+{
+  const html = await fs.readFile(path.join(outCrawl, 'report.html'), 'utf8');
+  check('report.html exists and is one self-contained file', html.startsWith('<!doctype html>') && !/<link[^>]+stylesheet/i.test(html) && !/<script/i.test(html));
+  check('report.html has the top-three section, the developer part and "What this cannot tell you"',
+    /The \d things? that matter most|The 3 things that matter most/.test(html) && /Technical details for your developer/.test(html) && /What this cannot tell you/.test(html));
+  check('report.html never says the site is accessible or compliant',
+    !/\b(is|are) (fully |now )?(accessible|compliant|conformant)\b/i.test(html.replace(/does not show that the site is accessible or that it meets any standard/g, '').replace(/Whether PDFs and other documents are accessible/g, '')));
+  check('report.html has no em dashes', !html.includes('—'));
+  check('report.html embeds screenshots', /data:image\/jpeg;base64,/.test(html));
+  check('screenshot files were written and results.json holds only their names',
+    results.pages.every((p) => p.screenshot && /^screenshots\/\d{3}\.jpg$/.test(p.screenshot)) && !JSON.stringify(results).includes('"_shot"'));
+  await fs.access(path.join(outCrawl, results.pages[0].screenshot));
+  // the report must meet the standard it checks
+  let b;
+  for (const a of [{ channel: 'chrome' }, {}]) { try { b = await chromium.launch({ args: ['--no-sandbox'], ...a }); break; } catch { /* try next */ } }
+  const pg = await (await b.newContext()).newPage();
+  await pg.goto(pathToFileURL(path.join(outCrawl, 'report.html')).href);
+  const ax = await new AxeBuilder({ page: pg }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();
+  check('report.html has no axe violations', ax.violations.length === 0, ax.violations.map((v) => v.id + ' x' + v.nodes.length).join(', '));
+  await pg.setViewportSize({ width: 320, height: 640 });
+  check('report.html does not scroll sideways at 320px', await pg.evaluate(() => document.documentElement.scrollWidth <= 322));
+  await b.close();
 }
 
 // results v2

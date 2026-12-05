@@ -5,6 +5,7 @@
 //   target: 'https://example.org'        start address (crawl mode), or
 //   urls: ['https://...', ...]           explicit list (no crawling),
 //   maxPages = 12, delay = 500 (ms), sitemap = false, keepQuery = false, debug = false,
+//   screenshots = false (keep a small JPEG of each page in memory as page._shot),
 //   chromePath, noSandbox, signal (AbortSignal to cancel)
 // }
 // onEvent({ type }): 'log' | 'debug' | 'page-start' | 'page-done' | 'page-failed'
@@ -235,6 +236,10 @@ export async function runAudit(config, onEvent = () => {}) {
       }
 
       const site = siteKey(landed);
+      // A small picture of the page as the checker saw it, taken before any check changes the page.
+      // The bytes stay in memory on the page record (`_shot`); engine/output.mjs writes them to disk.
+      let shot = null;
+      if (config.screenshots) shot = await page.screenshot({ type: 'jpeg', quality: 60 }).catch(() => null);
       const axe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
 
       // Classify every axe node as site-owned or third-party in one round trip
@@ -275,7 +280,7 @@ export async function runAudit(config, onEvent = () => {}) {
       for (const f of custom.thirdParty) thirdParty.push({ source: 'custom', ...f });
       const v = variants.get(entry.key);
       pages.push({
-        _seq: entry.seq, url: landed, requestedUrl: landed === url ? undefined : url, title: await page.title(),
+        _seq: entry.seq, _shot: shot, url: landed, requestedUrl: landed === url ? undefined : url, title: await page.title(),
         queryVariantsCollapsed: v ? [...v.variants] : [],
         axe: { violations, needsReview, needsReviewThirdParty, passes: axe.passes.length },
         custom: custom.findings, thirdParty,
