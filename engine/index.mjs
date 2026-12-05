@@ -283,7 +283,14 @@ export async function runAudit(config, onEvent = () => {}) {
       // The first N pages scanned get the heavy visual pass. Pages are picked section by section, so they span the site.
       const sight = sightGiven < (config.senses?.sight ?? 0);
       if (sight) sightGiven++;
-      const sensed = await runSenses(page, { config, site, sight });
+      const sensed = await runSenses(page, { config, site, sight, axeIncomplete: axe.incomplete });
+      // contrast the sight pass could measure is no longer "needs a person"
+      if (sensed.contrast && sensed.contrast.decidedFirstParty) {
+        const e = needsReview.find((n) => n.id === 'color-contrast');
+        if (e) { e.nodes = Math.max(0, e.nodes - sensed.contrast.decidedFirstParty); }
+        const keep = needsReview.filter((n) => n.nodes > 0);
+        needsReview.length = 0; needsReview.push(...keep);
+      }
       for (const f of sensed.findings) custom.findings.push(f);
       for (const f of sensed.thirdParty) thirdParty.push(f);
       for (const f of custom.thirdParty) thirdParty.push({ source: 'custom', ...f });
@@ -293,7 +300,7 @@ export async function runAudit(config, onEvent = () => {}) {
         queryVariantsCollapsed: v ? [...v.variants] : [],
         axe: { violations, needsReview, needsReviewThirdParty, passes: axe.passes.length },
         custom: custom.findings, thirdParty,
-        meta: { ...custom.meta, cms: cmsFromSignals(await page.evaluate(collectCmsSignals)) },
+        meta: { ...custom.meta, cms: cmsFromSignals(await page.evaluate(collectCmsSignals)), ...(sensed.contrast ? { contrast: sensed.contrast } : {}) },
         reading: sensed.reading, timing: sensed.timing, _renders: sensed.renders,
       });
       onEvent({ type: 'page-done', index: pages.length, url: landed });

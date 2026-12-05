@@ -35,7 +35,10 @@
       "/donate.html",
       "/reading-golden.html",
       "/reading.html",
-      "/taborder.html"
+      "/taborder.html",
+      "/alt.html",
+      "/inputs.html",
+      "/alt-file.html"
     ],
     "mustScanOnce": [
       "/search.html"

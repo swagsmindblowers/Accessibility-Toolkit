@@ -8,6 +8,7 @@ export const SCHEMA_VERSION = 3;   // 3 adds per-page `reading` (transcript and 
 const HEURISTIC_IDS = new Set([
   'no-focus-indicator', 'text-spacing-clipping', 'keyboard-trap', 'reading-level', 'no-reduced-motion',
   'link-purpose-duplicate', 'reading-order-mismatch', 'tab-order-jump',
+  'contrast-over-image', 'poor-alt-text', 'input-boundary-contrast', 'target-size-small',
 ]);
 
 export function methodFor(source, id, advisory) {

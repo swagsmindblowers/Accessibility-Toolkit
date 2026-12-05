@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><title>Contrast over pictures</title>
+<style>
+  body { font-family: sans-serif; margin: 0; }
+  .box { margin: 10px; height: 70px; font-size: 22px; padding: 10px; }
+  #bad { background: linear-gradient(90deg, #ffffff, #dddddd); color: #cccccc; }
+  #bad2 { width: 300px; background: linear-gradient(90deg, #111111, #ffffff); color: #ffffff; }
+  #good { background: linear-gradient(90deg, #000000, #222222); color: #ffffff; }
+  #goodimg { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8'%3E%3Crect width='8' height='8' fill='%23000'/%3E%3C/svg%3E"); color: #ffffff; }
+</style></head>
+<body>
+<main>
+<h1>Contrast over pictures</h1>
+<div class="box" id="bad">Pale grey text on a pale gradient</div>
+<div class="box" id="bad2">White text across a gradient that ends in white</div>
+<div class="box" id="good">White text on a dark gradient</div>
+<div class="box" id="goodimg">White text on a black picture</div>
+</main>
+</body>
+</html>

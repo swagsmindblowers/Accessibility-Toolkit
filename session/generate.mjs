@@ -41,7 +41,7 @@ export function generateSession(results, { now = new Date() } = {}) {
 
   // 2. screen reader
   add({ group: 'screen-reader', title: 'Listen to the home page with a screen reader', page: home,
-    relatesTo: ['axe:image-alt', 'axe:heading-order', 'axe:link-name', 'custom:link-purpose-duplicate', 'custom:reading-order-mismatch'],
+    relatesTo: ['axe:image-alt', 'axe:heading-order', 'axe:link-name', 'custom:link-purpose-duplicate', 'custom:reading-order-mismatch', 'custom:poor-alt-text'],
     instructions: [
       SR_START,
       'Close your eyes or turn the screen off, then listen to the home page for two minutes.',
@@ -70,10 +70,10 @@ export function generateSession(results, { now = new Date() } = {}) {
     instructions: ['Hold Ctrl and press the plus key until the browser says 200%. Is anything lost, cut off or overlapping?',
       'Keep going to 400%. Can you still read normal text without scrolling sideways?',
       formPage ? `Do the same on ${name(formPage)}.` : 'Do the same on a page with a form.'] });
-  add({ group: 'low-vision', title: 'Turn on Windows High Contrast', page: home, relatesTo: ['axe:color-contrast'],
+  add({ group: 'low-vision', title: 'Turn on Windows High Contrast', page: home, relatesTo: ['axe:color-contrast', 'custom:contrast-over-image', 'custom:input-boundary-contrast'],
     instructions: ['Press the left Alt key, left Shift key and Print Screen together, then choose Yes. Press the same keys to turn it off.',
       'Can you still see every button, link, picture that carries meaning, and the edge of every form box?'] });
-  add({ group: 'low-vision', title: 'Look at the site on a phone', page: home, relatesTo: ['custom:reflow-320'],
+  add({ group: 'low-vision', title: 'Look at the site on a phone', page: home, relatesTo: ['custom:reflow-320', 'custom:target-size-small'],
     instructions: ['Open the home page on a phone and turn the phone sideways and back.',
       'Can you tap the menu, links and buttons without hitting the wrong one? Does it ever scroll sideways?'] });
 

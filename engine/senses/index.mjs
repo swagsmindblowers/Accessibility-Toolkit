@@ -1,12 +1,12 @@
 // Runs the senses for one page and returns what to add to that page's record.
 // Each sense is timed, so the app's time estimates come from measurements and not guesses.
 import { captureReading, readingChecks } from './reading.mjs';
-import { renderModes } from './sight.mjs';
+import { renderModes, cheapSightChecks, targetSizeCheck, contrastOverImages, contrastTargetsFrom } from './sight.mjs';
 
 // config.senses = { reading: true, sight: N }  (sight is how many pages get the heavier visual pass; added next)
-export async function runSenses(page, { config = {}, site, sight = false } = {}) {
+export async function runSenses(page, { config = {}, site, sight = false, axeIncomplete = [] } = {}) {
   const senses = config.senses || {};
-  const out = { reading: null, renders: null, findings: [], thirdParty: [], timing: {} };
+  const out = { reading: null, renders: null, findings: [], thirdParty: [], timing: {}, contrast: null };
   if (senses.reading !== false) {
     const t = Date.now();
     try {
@@ -21,10 +21,26 @@ export async function runSenses(page, { config = {}, site, sight = false } = {})
     }
     out.timing.reading = Date.now() - t;
   }
+  // Cheap checks on what is on screen, for every page.
+  {
+    const t = Date.now();
+    try { const c = await cheapSightChecks(page, { site }); out.findings.push(...c.findings); out.thirdParty.push(...c.thirdParty); } catch { /* one check failing must not lose the page */ }
+    out.timing.sightChecks = Date.now() - t;
+  }
+
   // The heavier visual pass, only for the pages the engine chose to sample. Runs last so nothing it changes
   // (zoom, colour filters) can affect another check.
   if (sight) {
     const t = Date.now();
+    // measurements first (they hide text and resize the window, and put everything back), then the pictures
+    try {
+      const targets = contrastTargetsFrom(axeIncomplete);
+      if (targets.length) {
+        const c = await contrastOverImages(page, { site, targets });
+        out.findings.push(...c.findings); out.thirdParty.push(...c.thirdParty); out.contrast = c.meta;
+      }
+    } catch { /* ignore */ }
+    try { const c = await targetSizeCheck(page, { site }); out.findings.push(...c.findings); out.thirdParty.push(...c.thirdParty); } catch { /* ignore */ }
     try { out.renders = await renderModes(page); } catch (e) { out.renders = []; }
     out.timing.sight = Date.now() - t;
   }

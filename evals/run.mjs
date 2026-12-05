@@ -54,13 +54,13 @@ const outList = path.join(here, '..', 'out-eval-urls');
 const outSight = path.join(here, '..', 'out-eval-sight');
 const sightList = path.join(here, '..', 'out-eval-sight.txt');
 const listFile = path.join(here, '..', 'out-eval-urls.txt');
-await fs.writeFile(sightList, ['colours', 'reading-golden', 'short'].map((n) => `${ORIGIN()}/${n}.html`).join('\n') + '\n');
+await fs.writeFile(sightList, ['colours', 'contrast-image', 'target', 'reading-golden', 'short'].map((n) => `${ORIGIN()}/${n}.html`).join('\n') + '\n');
 await fs.writeFile(listFile, `# explicit list\n${ORIGIN()}/short.html\n\n${ORIGIN()}/search.html?q=a\n${ORIGIN()}/search.html?q=b\n`);
 
-let code = await run([ORIGIN() + '/', '--sitemap', '--max-pages', '20', '--screenshots'], outCrawl);
-if (code === 0) code = await run([ORIGIN() + '/', '--keep-query', '--max-pages', '20', '--concurrency', '3'], outKeep);
+let code = await run([ORIGIN() + '/', '--sitemap', '--max-pages', '45', '--screenshots'], outCrawl);
+if (code === 0) code = await run([ORIGIN() + '/', '--keep-query', '--max-pages', '45', '--concurrency', '3'], outKeep);
 if (code === 0) code = await run(['--urls', listFile], outList);
-if (code === 0) code = await run(['--urls', sightList, '--screenshots', '--sight', '2'], outSight);
+if (code === 0) code = await run(['--urls', sightList, '--screenshots', '--sight', '4'], outSight);
 if (code === 0) code = await run([ORIGIN() + '/', '--max-pages', '2'], outOrder);
 server.close();
 if (code !== 0) process.exit(code);
@@ -285,14 +285,14 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
 {
   const sr = await readJson(outSight);
   const sampled = sr.pages.filter((p) => p.sight);
-  check('sight: exactly the first 2 of 3 pages were photographed', sr.pages.length === 3 && sampled.length === 2 && !sr.pages[2].sight, sr.pages.map((p) => !!p.sight).join(','));
+  check('sight: exactly the first 4 of 5 pages were photographed', sr.pages.length === 5 && sampled.length === 4 && !sr.pages[4].sight, sr.pages.map((p) => !!p.sight).join(','));
   check('sight: each photographed page has all 8 modes', sampled.every((p) => p.sight.modes.length === 8 && ['normal', 'zoom200', 'reflow320', 'forced-colors', 'dark', 'greyscale', 'red-green', 'blue-yellow'].every((m) => p.sight.modes.some((x) => x.mode === m))));
   const files = sampled.flatMap((p) => p.sight.modes.map((m) => path.join(outSight, m.file)));
   const sizes = await Promise.all(files.map((f) => fs.stat(f).then((s) => s.size, () => -1)));
   check('sight: every picture exists and is small (under 150 KB)', sizes.every((n) => n > 1000 && n < 150 * 1024), sizes.join(','));
   check('sight: no picture bytes leak into results.json', !JSON.stringify(sr).includes('"bytes"') && !JSON.stringify(sr).includes('_renders'));
   check('sight: the heavy pass is timed and stays under 6 seconds a page', sampled.every((p) => typeof p.timing.sight === 'number' && p.timing.sight < 6000), sampled.map((p) => p.timing.sight).join(','));
-  check('sight: pages that were not photographed carry no sight timing', !sr.pages[2].timing.sight);
+  check('sight: pages that were not photographed carry no sight timing', !sr.pages[4].timing.sight);
   check('sight: off by default (the main crawl photographed nothing)', results.pages.every((p) => !p.sight));
 
   // decode the pictures and look at the pixels
@@ -326,7 +326,9 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
   // the sight pass must not disturb the other checks on the same page
   const mainRG = results.pages.find((p) => pathOf(p.url) === '/reading-golden.html');
   const sightRG = sr.pages.find((p) => pathOf(p.url) === '/reading-golden.html');
-  const idsOf = (p) => [...p.custom.map((f) => 'c:' + f.id), ...p.axe.violations.map((v) => 'a:' + v.id)].sort().join();
+  // target size and contrast over pictures only run on photographed pages, so they are left out of this comparison
+  const SIGHT_ONLY = new Set(['target-size-small', 'contrast-over-image']);
+  const idsOf = (p) => [...p.custom.filter((f) => !SIGHT_ONLY.has(f.id)).map((f) => 'c:' + f.id), ...p.axe.violations.map((v) => 'a:' + v.id)].sort().join();
   check('sight: photographing a page does not change what the other checks find on it', idsOf(mainRG) === idsOf(sightRG), `${idsOf(mainRG)} vs ${idsOf(sightRG)}`);
   check('sight: the transcript is still captured on photographed pages', JSON.stringify(sightRG.reading.lines) === JSON.stringify(expected.readingGolden.lines));
 
@@ -336,7 +338,7 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
     /How your site looks and sounds to different people/.test(rep) && /What a screen reader would announce/.test(rep) && /How the page looks to different people/.test(rep));
   check('report: says the transcript and pictures are approximations, not real assistive technology', /approximations/.test(rep) && /simulations/.test(rep) && /Real screen readers/.test(rep));
   check('report: shows the (no name) button from the known page in the transcript', /button, \(no name\)/.test(rep));
-  check('report: every picture has alt text that names the mode', (rep.match(/<figure>/g) || []).length === 16 && /alt="The top of the page titled Colours, in shades of grey/.test(rep) && !/<img(?![^>]*alt=)/.test(rep));
+  check('report: every picture has alt text that names the mode', (rep.match(/<figure>/g) || []).length === 32 && /alt="The top of the page titled Colours, in shades of grey/.test(rep) && !/<img(?![^>]*alt=)/.test(rep));
   check('report: no em dashes and no accessibility claims', !rep.includes('\u2014') && !/\b(is|are) (fully |now )?(accessible|compliant|conformant)\b/i.test(rep.replace(/does not show that the site is accessible or that it meets any standard/g, '').replace(/Whether PDFs and other documents are accessible/g, '')));
   await dp.goto(pathToFileURL(path.join(outSight, 'report.html')).href);
   const axs = await new AxeBuilder({ page: dp }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();
@@ -347,10 +349,59 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
   // the report can be rebuilt from disk (as the app does after a human-testing session) and keeps the pictures
   await rebuildReport(outSight);
   const rep2 = await fs.readFile(path.join(outSight, 'report.html'), 'utf8');
-  check('report: rebuilding it from the saved files keeps the pictures', (rep2.match(/<figure>/g) || []).length === 16);
+  check('report: rebuilding it from the saved files keeps the pictures of the first three pages', (rep2.match(/<figure>/g) || []).length === 24);
   // an audit without sight still renders the reading section and not the pictures part
   const plain = await fs.readFile(path.join(outCrawl, 'report.html'), 'utf8');
   check('report: without sight there is a screen reader part and no pictures part', /What a screen reader would announce/.test(plain) && !/How the page looks to different people/.test(plain));
+}
+
+// sight checks: every bad case is found and every good case is left alone
+{
+  const sr = await readJson(outSight);
+  const mainOn = (u, id) => { const p = results.pages.find((x) => pathOf(x.url) === u); return p ? p.custom.filter((f) => f.id === id) : []; };
+  const sightOn = (u, id) => { const p = sr.pages.find((x) => pathOf(x.url) === u); return p ? p.custom.filter((f) => f.id === id) : []; };
+  const sels = (fs_) => fs_.flatMap((f) => f.elements.map((e) => e.selector));
+  const noteOf = (fs_, sel) => (fs_.flatMap((f) => f.elements).find((e) => e.selector === sel) || {}).note || '';
+
+  // contrast over pictures and gradients
+  const cp = sr.pages.find((p) => pathOf(p.url) === '/contrast-image.html');
+  const ci = sightOn('/contrast-image.html', 'contrast-over-image');
+  check('contrast-over-image: flags pale text on a pale gradient and white text that crosses into white', ci.length === 1 && sels(ci).includes('#bad') && sels(ci).includes('#bad2'), sels(ci).join(','));
+  check('contrast-over-image: leaves alone white on a dark gradient and white on a black picture', !sels(ci).includes('#good') && !sels(ci).includes('#goodimg'));
+  const ratioOf = (sel) => parseFloat((/: ([\d.]+) to 1 in the hardest/.exec(noteOf(ci, sel)) || [])[1]);
+  check('contrast-over-image: the measured ratios land on the right side of 4.5 to 1', ratioOf('#bad') < 2 && ratioOf('#bad2') < 4.5, `${ratioOf('#bad')}, ${ratioOf('#bad2')}`);
+  check('contrast-over-image: counts what was decided', cp.meta.contrast && cp.meta.contrast.checked === 4 && cp.meta.contrast.passed === 2 && cp.meta.contrast.failed === 2, JSON.stringify(cp.meta.contrast));
+  check('contrast-over-image: the decided boxes come off the "needs a person" list', !cp.axe.needsReview.some((n) => n.id === 'color-contrast'), JSON.stringify(cp.axe.needsReview));
+  check('contrast-over-image: only runs on photographed pages', !results.pages.some((p) => p.custom.some((f) => f.id === 'contrast-over-image')));
+
+  // alt text
+  const alt = mainOn('/alt.html', 'poor-alt-text');
+  const altSel = sels(alt);
+  check('poor-alt-text: flags a file name, a generic word, "photo of", too long and a repeat of the link (5 examples listed, count says 5)', ['#file', '#generic', '#prefix', '#long', '#linkdup'].every((s) => altSel.includes(s)) && alt[0].count === 5, `${altSel.join(',')} count ${alt[0] && alt[0].count}`);
+  check('poor-alt-text: leaves alone a real description, a decorative empty alt and a logo with its name', !['#good', '#decor', '#logo'].some((s) => altSel.includes(s)), altSel.join(','));
+  const altF = mainOn('/alt-file.html', 'poor-alt-text');
+  check('poor-alt-text: flags alt text that is just the picture file name, and not a real description of the same picture', sels(altF).includes('#samefile') && !sels(altF).includes('#different') && altF[0].count === 1, sels(altF).join(','));
+  check('poor-alt-text: says why', /file name/.test(noteOf(alt, '#file')) && /generic word/.test(noteOf(alt, '#generic')) && /read twice/.test(noteOf(alt, '#linkdup')));
+  check('poor-alt-text: not reported on other fixture pages', results.pages.filter((p) => !['/alt.html', '/alt-file.html'].includes(pathOf(p.url)) && p.custom.some((f) => f.id === 'poor-alt-text')).length === 0);
+
+  // form box edges
+  const inp = mainOn('/inputs.html', 'input-boundary-contrast');
+  const inSel = sels(inp);
+  check('input-boundary-contrast: flags no edge, a faint edge and a faint fill', ['#a', '#b', '#c'].every((s) => inSel.includes(s)), inSel.join(','));
+  check('input-boundary-contrast: leaves alone native, strong border, dark fill, shadow edge and underline-only boxes', !['#d', '#e', '#f', '#g', '#h'].some((s) => inSel.includes(s)), inSel.join(','));
+  check('input-boundary-contrast: not reported on other fixture pages', results.pages.filter((p) => pathOf(p.url) !== '/inputs.html' && p.custom.some((f) => f.id === 'input-boundary-contrast')).length === 0);
+
+  // tap targets
+  const tg = sightOn('/target.html', 'target-size-small');
+  const tgSel = sels(tg);
+  check('target-size-small: flags two tiny buttons that touch', tgSel.includes('#tiny1') && tgSel.includes('#tiny2'), tgSel.join(','));
+  check('target-size-small: leaves alone a small button with space around it, an inline link and a big button', !['#lonely', '#inline', '#big'].some((s) => tgSel.includes(s)), tgSel.join(','));
+  check('target-size-small: only runs on photographed pages', !results.pages.some((p) => p.custom.some((f) => f.id === 'target-size-small')));
+
+  // labels and wording
+  check('new sight checks are heuristics with plain wording',
+    ['contrast-over-image', 'poor-alt-text', 'input-boundary-contrast', 'target-size-small'].every((k) => methodFor('custom', k, false) === 'heuristic' && PLAIN['custom:' + k] && PLAIN['custom:' + k].fix));
+  check('sight checks add no more than 0.5 seconds to an ordinary page', results.pages.every((p) => p.timing.sightChecks < 500), results.pages.map((p) => p.timing.sightChecks).join(','));
 }
 
 // owner guide
