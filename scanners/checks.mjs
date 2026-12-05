@@ -169,7 +169,7 @@ export async function keyboardJourney(page, args, maxTabs = 50) {
       const name = (el.getAttribute('aria-label') || el.innerText || el.value || el.alt || '').trim().slice(0, 40);
       return {
         ...H.describe(el), name, tag: el.tagName.toLowerCase(),
-        rect: { x: r.x, y: r.y, width: r.width, height: r.height },
+        rect: { x: r.x, y: r.y, width: r.width, height: r.height }, pageY: r.y + window.scrollY,
         visible: r.width > 0 && r.height > 0 && c.visibility !== 'hidden',
       };
     }, args);
@@ -333,6 +333,19 @@ export async function runCustomChecks(page, { site } = {}) {
     pageLevel({ id: 'keyboard-trap', title: 'Possible keyboard trap',
       severity: 'Critical', personas: ['motor', 'blind'], wcag: ['2.1.2'] },
     [{ selector: kb.trapped.selector, html: kb.trapped.html }], `Focus stuck on ${kb.trapped.selector}`);
+  }
+  // Focus that keeps jumping back UP the page is disorienting. A single jump is common (a search box in the header),
+  // so two or more big jumps up are needed before this is reported.
+  const upJumps = [];
+  for (let i = 1; i < kb.stops.length; i++) {
+    const a = kb.stops[i - 1]; const b = kb.stops[i];
+    if (a.visible && b.visible && a.tag !== 'iframe' && b.tag !== 'iframe' && b.pageY < a.pageY - 300) upJumps.push(b);
+  }
+  if (upJumps.length >= 2) {
+    pageLevel({ id: 'tab-order-jump', title: 'Keyboard focus jumps back up the page', severity: 'Medium',
+      personas: ['motor', 'blind'], wcag: ['2.4.3'] },
+    upJumps.slice(0, MAX_EVIDENCE).map((s) => ({ selector: s.selector, html: s.html, name: s.name })),
+    `Focus jumped back up the page ${upJumps.length} times while tabbing. Often caused by tabindex numbers above 0.`);
   }
   const noInd = kb.stops.filter((s) => s.visible && s.indicator === false);
   const pk = (list) => ({ count: list.length, items: list.slice(0, MAX_EVIDENCE).map((s) => ({ selector: s.selector, html: s.html, name: s.name })) });

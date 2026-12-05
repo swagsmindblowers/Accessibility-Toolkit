@@ -159,3 +159,154 @@ export async function captureReading(page) {
     return out;
   } catch (e) { await cdp.detach().catch(() => {}); throw e; }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Checks that need the elements behind the transcript
+// ---------------------------------------------------------------------------------------------------------------
+import { makeEmitter, splitDescribed } from './emit.mjs';
+import { inPageArgs } from '../../scanners/evidence.mjs';
+
+const GENERIC_LINK = /^(click here|here|read more|more|learn more|link|this|more info|details)$/i;
+const norm = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+// Describe elements by their DOM id (selector, snippet, third-party or not). Only used for the few that are flagged.
+async function describeIds(cdp, ids, args) {
+  const out = [];
+  for (const id of ids) {
+    try {
+      const { object } = await cdp.send('DOM.resolveNode', { backendNodeId: id });
+      const r = await cdp.send('Runtime.callFunctionOn', {
+        objectId: object.objectId, returnByValue: true, arguments: [{ value: args }],
+        functionDeclaration: `function(a){const H=new Function('return ('+a.src+')')()(a.site,a.tp,a.maxSnippet);return {selector:H.cssPath(this),html:H.snippet(this),thirdParty:H.isThirdParty(this)}}`,
+      });
+      out.push(r.result.value);
+      await cdp.send('Runtime.releaseObject', { objectId: object.objectId }).catch(() => {});
+    } catch { /* element went away, skip it */ }
+  }
+  return out;
+}
+
+// Where does each link go? Read the href attribute straight from the DOM by node id.
+async function withHrefs(cdp, links, base) {
+  const out = [];
+  for (let i = 0; i < links.length; i += 40) {
+    const chunk = links.slice(i, i + 40);
+    const attrs = await Promise.all(chunk.map((l) => cdp.send('DOM.describeNode', { backendNodeId: l.id }).then((r) => r.node.attributes || []).catch(() => [])));
+    attrs.forEach((a, k) => {
+      const at = a.indexOf('href');
+      let dest = null;
+      if (at >= 0) { try { const u = new URL(a[at + 1], base); u.hash = ''; dest = u.href.replace(/\/$/, ''); } catch { /* not a URL */ } }
+      out.push({ ...chunk[k], dest });
+    });
+  }
+  return out;
+}
+
+// Same link name, different places. Context can make this acceptable (a "Housing" link in each of two clearly
+// labelled boxes), so it is a heuristic. Names already covered by the vague-link check, single characters and
+// numbers (page 1, 2, 3) are left out.
+export function duplicateLinkGroups(links) {
+  const groups = new Map();
+  for (const l of links) {
+    const key = norm(l.name);
+    if (!key || key.length < 2 || /^\d+$/.test(key) || GENERIC_LINK.test(l.name.trim()) || !l.dest) continue;
+    if (!groups.has(key)) groups.set(key, { name: l.name, links: [] });
+    groups.get(key).links.push(l);
+  }
+  return [...groups.values()].filter((g) => new Set(g.links.map((l) => l.dest)).size > 1);
+}
+
+// Runs in the page. Finds (1) controls whose spoken name leaves out their visible label (voice control users say
+// what they see, so "click Search" does nothing when the name is "Go"), and (2) containers where CSS changes the order
+// on screen compared with the order a screen reader uses.
+function inPageReadingChecks(a) {
+  const H = new Function('return (' + a.src + ')')()(a.site, a.tp, a.maxSnippet);
+  const visible = (e) => { const r = e.getBoundingClientRect(); const c = getComputedStyle(e); return r.width > 0 && r.height > 0 && c.visibility !== 'hidden' && c.display !== 'none'; };
+  const normT = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const pack = (els, extra) => {
+    const first = [], third = [];
+    for (const e of els) (H.isThirdParty(e.el) ? third : first).push(e);
+    const mk = (l) => ({ count: l.length, items: l.slice(0, 5).map((e) => ({ selector: H.cssPath(e.el), html: H.snippet(e.el), ...(extra ? extra(e) : {}) })) });
+    return { first: mk(first), third: mk(third) };
+  };
+
+  // 1. label in name
+  const sel = 'a[href],button,[role=button],[role=link],[role=tab],[role=menuitem],input,textarea,select';
+  const mism = [];
+  for (const el of document.querySelectorAll(sel)) {
+    if (el.tagName === 'INPUT' && ['hidden', 'image'].includes(el.type)) continue;
+    let name = (el.getAttribute('aria-label') || '').trim();
+    const by = el.getAttribute('aria-labelledby');
+    if (!name && by) name = by.split(/\s+/).map((id) => (document.getElementById(id) || {}).textContent || '').join(' ').trim();
+    if (!name || !visible(el)) continue;     // the name comes from the content, so it cannot disagree with it
+    let vis = '';
+    if (el.tagName === 'INPUT' && ['submit', 'button', 'reset'].includes(el.type)) vis = el.value || '';
+    else if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) {
+      const lab = (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)) || el.closest('label');
+      vis = lab ? lab.innerText : '';
+    } else vis = el.innerText || '';
+    const v = normT(vis);
+    if (!v || v.length < 2 || vis.length > 80) continue;   // icon-only or very long text: nothing sensible to compare
+    if (!normT(name).includes(v)) mism.push({ el, name, vis: vis.trim() });
+  }
+
+  // 2. reading order vs visual order, inside one flex or grid container
+  const meaningful = (e) => visible(e) && (/^(H[1-6]|A|BUTTON|INPUT|SELECT|TEXTAREA)$/.test(e.tagName) || (e.innerText || '').trim().length >= 3);
+  const order = [];
+  for (const c of document.querySelectorAll('body *')) {
+    const cs = getComputedStyle(c);
+    if (!/flex|grid/.test(cs.display) || cs.direction === 'rtl' || c.closest('[aria-hidden="true"]')) continue;
+    const kids = [...c.children].filter(meaningful);
+    if (kids.length < 2 || kids.length > 12) continue;
+    const rects = kids.map((k) => k.getBoundingClientRect());
+    const idx = kids.map((_, i) => i);
+    // Two items are on the same line when their vertical ranges overlap by at least half of the shorter one
+    // (so a tall card beside a short, vertically centred one still counts as one row).
+    const sameLine = (i, j) => {
+      const a = rects[i]; const b = rects[j];
+      const overlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      return overlap >= 0.5 * Math.min(a.height, b.height);
+    };
+    // reading order on screen: top to bottom, left to right within a line
+    const visual = [...idx].sort((i, j) => (sameLine(i, j) ? rects[i].left - rects[j].left : rects[i].top - rects[j].top));
+    if (visual.some((v, k) => v !== idx[k])) {
+      order.push({ el: c, dom: kids.map((k) => (k.innerText || k.value || k.tagName).trim().slice(0, 25)), screen: visual.map((i) => (kids[i].innerText || kids[i].value || kids[i].tagName).trim().slice(0, 25)) });
+    }
+  }
+  // keep the outermost container only (a reordered parent usually reorders what is inside it too)
+  const outer = order.filter((o) => !order.some((p) => p !== o && p.el.contains(o.el)));
+  return {
+    labelInName: pack(mism, (e) => ({ note: `name "${e.name}" does not include the visible text "${e.vis}"` })),
+    readingOrder: pack(outer.map((o) => ({ el: o.el, o })), (e) => ({ note: `read as: ${e.o.dom.join(' | ')}. Shown as: ${e.o.screen.join(' | ')}` })),
+  };
+}
+
+// Findings for the reading sense. `r` is what captureReading returned (record, internal, cdp, nodes).
+export async function readingChecks(page, r, { site }) {
+  const args = inPageArgs(site);
+  const { findings, thirdParty, emit } = makeEmitter(page.url());
+  const cdp = r.cdp;
+
+  // link purpose
+  const links = await withHrefs(cdp, r.internal.links.slice(0, 400), page.url());
+  const groups = duplicateLinkGroups(links);
+  if (groups.length) {
+    const ids = groups.flatMap((g) => g.links.slice(0, 2).map((l) => l.id)).slice(0, 10);
+    const described = await describeIds(cdp, ids, args);
+    const total = groups.reduce((n, g) => n + g.links.length, 0);
+    const names = groups.slice(0, 3).map((g) => `"${g.name}" goes to ${new Set(g.links.map((l) => l.dest)).size} different places`);
+    emit({ id: 'link-purpose-duplicate', title: 'Links with the same name that go to different places', severity: 'Medium',
+      personas: ['blind', 'cognitive', 'motor'], wcag: ['2.4.4'] }, splitDescribed(described, total),
+    () => `${groups.length} link name${groups.length === 1 ? '' : 's'} used for different destinations, for example ${names.join('; ')}. Surrounding text can make this acceptable, so please check.`);
+  }
+
+  // label in name, and reading order
+  const c = await page.evaluate(inPageReadingChecks, args);
+  emit({ id: 'label-in-name', title: 'Controls whose spoken name leaves out their visible label', severity: 'Medium',
+    personas: ['motor', 'blind'], wcag: ['2.5.3'] }, c.labelInName,
+  (s) => `${s.count} control${s.count === 1 ? '' : 's'}. People using voice control say what they see on the button, so it does not respond.`);
+  emit({ id: 'reading-order-mismatch', title: 'Order on screen differs from the order a screen reader reads', severity: 'Medium',
+    personas: ['blind', 'low-vision', 'cognitive', 'motor'], wcag: ['1.3.2', '2.4.3'] }, c.readingOrder,
+  (s) => `${s.count} block${s.count === 1 ? '' : 's'} where CSS changes the visual order. Check that the meaning still makes sense when read in code order.`);
+  return { findings, thirdParty };
+}

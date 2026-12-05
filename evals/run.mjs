@@ -252,6 +252,30 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
   } catch (e) { if (e.code !== 'ENOENT') check('compatibility: a schema 2 audit still renders a report', false, e.message); }
 }
 
+// reading checks: each has a bad case that must be found and a good case that must not be
+{
+  const on = (u, id) => { const p = results.pages.find((x) => pathOf(x.url) === u); return p ? p.custom.filter((f) => f.id === id) : []; };
+  const text = (fs_) => fs_.flatMap((f) => f.elements.map((e) => `${e.selector} ${e.html} ${e.note || ''}`)).join('\n');
+  const lin = on('/reading.html', 'label-in-name');
+  check('label-in-name: flags the button named "Go" that shows "Search"', lin.length === 1 && /aria-label="Go"/.test(text(lin)), text(lin));
+  check('label-in-name: leaves alone a matching name and an icon-only button', !/Search the site|Close/.test(text(lin)));
+  const dup = on('/reading.html', 'link-purpose-duplicate');
+  check('link-purpose-duplicate: flags "Housing" going to two places', dup.length === 1 && /Housing/.test(dup[0].detail) && /different places/.test(dup[0].detail), dup[0] && dup[0].detail);
+  check('link-purpose-duplicate: leaves alone different names and the same name going to the same place', !/Annual report|Contact/.test(dup[0] ? dup[0].detail : '') && !/Annual report|>Contact</.test(text(dup)));
+  const ord = on('/reading.html', 'reading-order-mismatch');
+  const ordT = text(ord);
+  check('reading-order-mismatch: flags row-reverse and CSS order', /reversed/.test(ordT) && /ordered/.test(ordT), ordT);
+  check('reading-order-mismatch: leaves alone a normal row, a normal two-column grid and a row of very different heights centred', !/#normal|two-column|#centred/.test(ordT), ordT);
+  check('reading-order-mismatch: says what is read and what is shown', /read as: .*Shown as:/.test(ordT));
+  check('tab-order-jump: flags the page whose tabindex numbers send focus up the page', on('/taborder.html', 'tab-order-jump').length === 1);
+  const jumpElsewhere = results.pages.filter((p) => pathOf(p.url) !== '/taborder.html' && p.custom.some((f) => f.id === 'tab-order-jump')).map((p) => pathOf(p.url));
+  check('tab-order-jump: not reported on any other fixture page', jumpElsewhere.length === 0, jumpElsewhere.join(', '));
+  const elsewhere = results.pages.filter((p) => pathOf(p.url) !== '/reading.html' && p.custom.some((f) => ['label-in-name', 'link-purpose-duplicate', 'reading-order-mismatch'].includes(f.id))).map((p) => pathOf(p.url) + ':' + p.custom.filter((f) => ['label-in-name', 'link-purpose-duplicate', 'reading-order-mismatch'].includes(f.id)).map((f) => f.id));
+  check('reading checks: no false alarms on the other fixture pages', elsewhere.length === 0, elsewhere.join(', '));
+  check('reading checks are labelled heuristics where context can excuse them', methodFor('custom', 'link-purpose-duplicate', false) === 'heuristic' && methodFor('custom', 'reading-order-mismatch', false) === 'heuristic' && methodFor('custom', 'label-in-name', false) === 'rule');
+  check('reading checks have plain wording', ['label-in-name', 'link-purpose-duplicate', 'reading-order-mismatch', 'tab-order-jump'].every((k) => PLAIN['custom:' + k] && PLAIN['custom:' + k].fix));
+}
+
 // owner guide
 {
   const guide = await fs.readFile(path.join(here, '..', 'docs', 'for-website-owners.md'), 'utf8');

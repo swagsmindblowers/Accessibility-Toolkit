@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><title>Reading checks</title>
+<style>
+  body { font-family: sans-serif; }
+  .row { display: flex; gap: 1rem; margin: 1rem 0; }
+  .row > div { flex: 1; }
+  .reverse { flex-direction: row-reverse; }
+  .ordered > .a { order: 3; } .ordered > .b { order: 1; } .ordered > .c { order: 2; }
+  .grid { display: grid; grid-template-columns: 2fr 1fr; gap: 1rem; margin: 1rem 0; }
+</style></head>
+<body>
+<main>
+<h1>Reading checks</h1>
+
+<h2>Label in name</h2>
+<p><button id="bad-label" aria-label="Go">Search</button></p>
+<p><button id="good-label" aria-label="Search the site">Search</button></p>
+<p><button id="icon-only" aria-label="Close"><span aria-hidden="true">&times;</span></button></p>
+
+<h2>Same link name, different places</h2>
+<ul>
+  <li><a id="dup-a" href="/about.html">Housing</a></li>
+  <li><a id="dup-b" href="/short.html">Housing</a></li>
+  <li><a href="/long.html">Annual report 2024</a></li>
+  <li><a href="/donate.html">Annual report 2025</a></li>
+  <li><a href="/about.html">Contact</a></li>
+  <li><a href="/about.html">Contact</a></li>
+</ul>
+
+<h2>Order on screen</h2>
+<div class="row reverse" id="reversed"><div>First thing</div><div>Second thing</div><div>Third thing</div></div>
+<div class="row ordered" id="ordered"><div class="a">Alpha text</div><div class="b">Bravo text</div><div class="c">Charlie text</div></div>
+<div class="row normal" id="normal"><div>One here</div><div>Two here</div><div>Three here</div></div>
+<div class="row centred" id="centred" style="align-items:center"><div>Short card</div><div style="height:240px;background:#eee">Tall card with lots of room</div><div>Another short card</div></div>
+<div class="grid" id="two-column"><div>The main column holds the article text.</div><div>The side column holds extra links.</div></div>
+</main>
+</body>
+</html>

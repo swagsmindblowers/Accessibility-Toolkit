@@ -7,6 +7,7 @@ export const SCHEMA_VERSION = 3;   // 3 adds per-page `reading` (transcript and 
 //         | ai (judged by an AI model; added in a later milestone) | needs-person (only a human can decide)
 const HEURISTIC_IDS = new Set([
   'no-focus-indicator', 'text-spacing-clipping', 'keyboard-trap', 'reading-level', 'no-reduced-motion',
+  'link-purpose-duplicate', 'reading-order-mismatch', 'tab-order-jump',
 ]);
 
 export function methodFor(source, id, advisory) {

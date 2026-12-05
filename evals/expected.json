@@ -33,7 +33,9 @@
       "/recaptcha.html",
       "/wp.html",
       "/donate.html",
-      "/reading-golden.html"
+      "/reading-golden.html",
+      "/reading.html",
+      "/taborder.html"
     ],
     "mustScanOnce": [
       "/search.html"

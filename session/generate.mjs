@@ -31,7 +31,7 @@ export function generateSession(results, { now = new Date() } = {}) {
 
   // 1. keyboard
   add({ group: 'keyboard', title: 'Use the home page with only the keyboard', page: home,
-    relatesTo: ['custom:no-focus-indicator', 'custom:no-skip-link', 'custom:keyboard-trap'],
+    relatesTo: ['custom:no-focus-indicator', 'custom:no-skip-link', 'custom:keyboard-trap', 'custom:tab-order-jump'],
     instructions: [
       'Put the mouse out of reach. Open the page and press the Tab key repeatedly.',
       'Can you always see where you are on the page? Does the order make sense?',
@@ -41,7 +41,7 @@ export function generateSession(results, { now = new Date() } = {}) {
 
   // 2. screen reader
   add({ group: 'screen-reader', title: 'Listen to the home page with a screen reader', page: home,
-    relatesTo: ['axe:image-alt', 'axe:heading-order', 'axe:link-name'],
+    relatesTo: ['axe:image-alt', 'axe:heading-order', 'axe:link-name', 'custom:link-purpose-duplicate', 'custom:reading-order-mismatch'],
     instructions: [
       SR_START,
       'Close your eyes or turn the screen off, then listen to the home page for two minutes.',
