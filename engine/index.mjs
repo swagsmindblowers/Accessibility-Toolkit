@@ -178,12 +178,23 @@ export async function runAudit(config, onEvent = () => {}) {
     }, { targets: nodeTargets, a: inPageArgs(site) });
   }
 
-  while (queue.length && pages.length < maxPages && !(signal && signal.aborted)) {
-    const entry = pickNext();
+  // One shared gate for every navigation: page loads never START closer together than `delay`, however many
+  // pages are being scanned at once. That keeps the load on the site polite when concurrency is above 1.
+  let nextSlot = 0;
+  const gate = async () => {
+    const now = Date.now();
+    const at = Math.max(now, nextSlot);
+    nextSlot = at + delay;
+    if (at > now) await sleep(at - now);
+  };
+  let startedCount = 0;
+  let seq = 0;
+  const scanOne = async (entry) => {
     pending.delete(entry.key);
     const url = entry.url;
     const page = await context.newPage();
     try {
+      await gate();
       const resp = await page.goto(url, { waitUntil: 'networkidle', timeout: 30000 })
         .catch(() => page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }));
       if (!resp || resp.status() >= 400) throw new Error(`HTTP ${resp ? resp.status() : 'none'}`);
@@ -192,11 +203,11 @@ export async function runAudit(config, onEvent = () => {}) {
       dbg(`requested ${url} -> landed on ${landed}`);
       if (!explicitUrls && !sameSite(landed, siteUrl)) throw new Error(`redirected to another site (${new URL(landed).origin}), not scanned`);
       const landedKey = pageKey(landed, keyOpts);
-      if (scannedKeys.has(landedKey)) { dbg(`redirected to a page already scanned: ${landed}`); continue; }
+      if (scannedKeys.has(landedKey)) { dbg(`redirected to a page already scanned: ${landed}`); return; }
       scannedKeys.add(landedKey);
       { const sec = sectionOf(landed, parentSections([...seen.values()])); sectionCounts.set(sec, (sectionCounts.get(sec) || 0) + 1); }
       if (!seen.has(landedKey)) seen.set(landedKey, landed);
-      onEvent({ type: 'page-start', index: pages.length + 1, max: Number.isFinite(maxPages) ? maxPages : null, url: landed });
+      onEvent({ type: 'page-start', index: ++startedCount, max: Number.isFinite(maxPages) ? maxPages : null, url: landed });
 
       // discover links first, before checks change page state
       if (!explicitUrls) {
@@ -263,7 +274,7 @@ export async function runAudit(config, onEvent = () => {}) {
       for (const f of custom.thirdParty) thirdParty.push({ source: 'custom', ...f });
       const v = variants.get(entry.key);
       pages.push({
-        url: landed, requestedUrl: landed === url ? undefined : url, title: await page.title(),
+        _seq: entry.seq, url: landed, requestedUrl: landed === url ? undefined : url, title: await page.title(),
         queryVariantsCollapsed: v ? [...v.variants] : [],
         axe: { violations, needsReview, needsReviewThirdParty, passes: axe.passes.length },
         custom: custom.findings, thirdParty, meta: custom.meta,
@@ -276,7 +287,27 @@ export async function runAudit(config, onEvent = () => {}) {
       await page.close();
     }
     if (delay) await sleep(delay);
-  }
+  };
+
+  // A small pool of workers. A slot is reserved while a page is in flight, so maxPages is never exceeded.
+  let inflight = 0;
+  const worker = async () => {
+    while (!(signal && signal.aborted)) {
+      if (pages.length + inflight >= maxPages) return;
+      if (!queue.length) {
+        if (inflight === 0) return;          // nothing queued and nobody can add more links
+        await sleep(100);
+        continue;
+      }
+      const entry = pickNext();
+      entry.seq = seq++;
+      inflight++;
+      try { await scanOne(entry); } finally { inflight--; }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(config.concurrency ?? 1, 4)) }, worker));
+  pages.sort((a, b) => a._seq - b._seq);       // report pages in the order they were picked, not the order they finished
+  for (const p of pages) delete p._seq;
 
   // refresh variant lists on pages now that the whole crawl is done
   for (const p of pages) {

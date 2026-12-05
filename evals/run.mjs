@@ -42,7 +42,7 @@ const listFile = path.join(here, '..', 'out-eval-urls.txt');
 await fs.writeFile(listFile, `# explicit list\n${ORIGIN()}/short.html\n\n${ORIGIN()}/search.html?q=a\n${ORIGIN()}/search.html?q=b\n`);
 
 let code = await run([ORIGIN() + '/', '--sitemap', '--max-pages', '20'], outCrawl);
-if (code === 0) code = await run([ORIGIN() + '/', '--keep-query', '--max-pages', '20'], outKeep);
+if (code === 0) code = await run([ORIGIN() + '/', '--keep-query', '--max-pages', '20', '--concurrency', '3'], outKeep);
 if (code === 0) code = await run(['--urls', listFile], outList);
 if (code === 0) code = await run([ORIGIN() + '/', '--max-pages', '2'], outOrder);
 server.close();
@@ -106,6 +106,14 @@ check('--keep-query scans each query variant', keep.pages.filter((p) => pathOf(p
 const order = await readJson(outOrder);
 check('small budget spreads across sections (2nd page is in /docs/, not the first link in the page)',
   order.pages.length === 2 && pathOf(order.pages[1].url).startsWith('/docs/'), order.pages.map((p) => pathOf(p.url)).join(', '));
+{
+  // serial crawl used --sitemap (adds /sitemap-only.html); parallel crawl used --keep-query (adds the second search variant)
+  const serialPaths = new Set(results.pages.map((p) => pathOf(p.url)));
+  const parallelPaths = new Set(keep.pages.map((p) => pathOf(p.url)));
+  const missing = [...serialPaths].filter((x) => x !== '/sitemap-only.html' && !parallelPaths.has(x));
+  check('3 workers reach every page 1 worker reaches, with no page scanned twice', missing.length === 0
+    && new Set(keep.pages.map((p) => p.url)).size === keep.pages.length, `missing: ${missing.join(', ')}`);
+}
 const list = await readJson(outList);
 check('--urls scans exactly the listed pages and follows no links', list.pages.length === 3 && list.crawl.mode === 'url-list',
   `got ${list.pages.length} pages`);
