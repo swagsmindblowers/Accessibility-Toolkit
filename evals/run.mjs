@@ -10,6 +10,10 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runAudit } from '../engine/index.mjs';
+import { generateSession } from '../session/generate.mjs';
+import { saveSession, loadSession, setStep, progress, attachPhoto } from '../session/store.mjs';
+import { renderHtmlReport } from '../report/html.mjs';
+import os from 'node:os';
 import { PLAIN, plainFor, topThree, cmsFromSignals, compareRuns } from '../engine/plain.mjs';
 import { scopeFor, methodFor, confidenceFor } from '../engine/enrich.mjs';
 import { classifyLink, pageKey, parseRobots, parseSitemap, parseUrlList, roundRobinBySection, sectionOf, siteKey } from '../scanners/crawl.mjs';
@@ -183,6 +187,54 @@ check('reCAPTCHA overflow is filed as third-party, not as the site\'s own reflow
 const lst = results.pages.find((p) => pathOf(p.url) === '/list.html');
 check('list-style text is reported as not scored for a stated reason', !!lst && lst.meta.readability.reason === 'list-like');
 
+// human-testing session
+{
+  const ses = generateSession(results, { now: new Date('2026-12-05T10:00:00Z') });
+  const groups = new Set(ses.steps.map((s) => s.group));
+  check('session has the core groups', ['keyboard', 'screen-reader', 'low-vision', 'lived-experience'].every((g) => groups.has(g)), [...groups].join(','));
+  check('session is built from this site: a donate journey, a PDF step, a captions step and a form step',
+    ses.steps.some((s) => s.group === 'journey' && /donate/i.test(s.title)) && ses.steps.some((s) => s.group === 'documents')
+    && ses.steps.some((s) => s.group === 'media') && ses.steps.some((s) => s.group === 'forms'), [...groups].join(','));
+  check('session step ids are unique and every step has a title and instructions',
+    new Set(ses.steps.map((s) => s.id)).size === ses.steps.length && ses.steps.every((s) => s.title && s.instructions.length > 0 && s.instructions.every((t) => typeof t === 'string' && t.length > 10)));
+  const sesText = JSON.stringify(ses);
+  check('session wording has no em dashes and makes no accessibility claims',
+    !sesText.includes('—') && !/\b(is|are) (now )?(accessible|compliant|conformant)\b/i.test(sesText));
+  check('every step that involves a form warns against sending real data to the live site',
+    ses.steps.filter((s) => s.group === 'forms' || s.group === 'journey').every((s) => s.instructions.some((t) => /Do not send a real enquiry/.test(t))));
+  check('session names Narrator and NVDA first (Windows first)', ses.steps.some((s) => /Narrator/.test(s.instructions.join(' '))) && ses.steps.some((s) => /NVDA/.test(s.instructions.join(' '))));
+  check('every page a step points at was actually scanned', ses.steps.every((s) => !s.page || results.pages.some((p) => p.url === s.page)));
+  // recorder
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'a11y-session-'));
+  const file = path.join(dir, 'session.json');
+  check('no saved session yet gives null', (await loadSession(file)) === null);
+  let s2 = setStep(ses, ses.steps[0].id, { result: 'worked', notes: 'All fine' });
+  s2 = setStep(s2, ses.steps[1].id, { result: 'did-not-work', notes: 'Pictures had no description' });
+  await saveSession(file, s2);
+  const back = await loadSession(file);
+  check('session round-trips through the file with no temporary file left', JSON.stringify(back) === JSON.stringify(s2) && !(await fs.readdir(dir)).some((f) => f.endsWith('.tmp')));
+  check('progress counts done and failed', JSON.stringify(progress(back)) === JSON.stringify({ total: ses.steps.length, done: 2, failed: 1, complete: false }));
+  let bad = 0;
+  try { setStep(ses, 'nope', { result: 'worked' }); } catch { bad++; }
+  try { setStep(ses, ses.steps[0].id, { result: 'maybe' }); } catch { bad++; }
+  check('recorder rejects an unknown step and an unknown result', bad === 2);
+  check('setStep does not change the original', ses.steps[0].result === null);
+  await fs.writeFile(path.join(dir, 'x.exe'), 'MZ');
+  await fs.writeFile(path.join(dir, 'ok.png'), Buffer.from([137, 80, 78, 71]));
+  let rejected = false;
+  try { await attachPhoto(dir, ses.steps[0].id, path.join(dir, 'x.exe')); } catch { rejected = true; }
+  const rel = await attachPhoto(dir, ses.steps[0].id, path.join(dir, 'ok.png'));
+  check('photo attach refuses non-pictures and copies pictures into the session folder', rejected && /^photos\/.+\.png$/.test(rel) && !!(await fs.stat(path.join(dir, rel))));
+  // merged into the report
+  const plainHtml = await fs.readFile(path.join(outCrawl, 'report.html'), 'utf8');
+  check('report without a session never mentions human testing results', !/Confirmed by a person/.test(plainHtml));
+  const mergedHtml = renderHtmlReport({ results: { ...results, issues: results.issues.map((i) => ({ ...i, pages: new Set(i.pages) })), thirdPartyIssues: results.thirdPartyIssues.map((i) => ({ ...i, pages: new Set(i.pages) })) }, session: s2 });
+  check('report with a session has a "Confirmed by a person" section with the counts and the notes',
+    /Confirmed by a person/.test(mergedHtml) && new RegExp(`2 of ${ses.steps.length} were completed`).test(mergedHtml) && /Pictures had no description/.test(mergedHtml));
+  await fs.writeFile(path.join(outCrawl, 'report-with-session.html'), mergedHtml);
+  await fs.rm(dir, { recursive: true, force: true });
+}
+
 // plain-English layer
 {
   const wp = results.pages.find((p) => pathOf(p.url) === '/wp.html');
@@ -245,6 +297,10 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
   check('report.html has no axe violations', ax.violations.length === 0, ax.violations.map((v) => v.id + ' x' + v.nodes.length).join(', '));
   await pg.setViewportSize({ width: 320, height: 640 });
   check('report.html does not scroll sideways at 320px', await pg.evaluate(() => document.documentElement.scrollWidth <= 322));
+  await pg.setViewportSize({ width: 1280, height: 800 });
+  await pg.goto(pathToFileURL(path.join(outCrawl, 'report-with-session.html')).href);
+  const ax2 = await new AxeBuilder({ page: pg }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();
+  check('report with a session has no axe violations', ax2.violations.length === 0, ax2.violations.map((v) => v.id + ' x' + v.nodes.length).join(', '));
   await b.close();
 }
 

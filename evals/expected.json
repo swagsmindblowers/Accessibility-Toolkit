@@ -31,7 +31,8 @@
       "/trap.html",
       "/list.html",
       "/recaptcha.html",
-      "/wp.html"
+      "/wp.html",
+      "/donate.html"
     ],
     "mustScanOnce": [
       "/search.html"
