@@ -41,6 +41,7 @@ export async function runAudit(config, onEvent = () => {}) {
   const signal = config.signal;
   const siteUrl = target;
   const started = new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+  const t0 = Date.now();
 
   const sandboxOff = config.noSandbox ?? !!process.env.A11Y_NO_SANDBOX;
   const launchArgs = sandboxOff ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
@@ -361,6 +362,8 @@ export async function runAudit(config, onEvent = () => {}) {
     skipped: Object.fromEntries(Object.entries(skipped).map(([k, s]) => [k, s.size])),
     otherSites: Object.fromEntries(Object.entries(otherSites).map(([k, s]) => [k, s.size])),
     failures,
+    // how long the audit took, so estimates can come from measurements
+    elapsedSeconds: Math.round((Date.now() - t0) / 1000), secondsPerPage: pages.length ? +(((Date.now() - t0) / 1000) / pages.length).toFixed(1) : null,
     // which senses ran: reading always; sight on this many pages; picture text reading on, off, or unavailable on this machine
     senses: { reading: config.senses?.reading !== false, sight: config.senses?.sight ?? 0, ocr: ocrState, picturesRead: ocr ? 40 - ocr.budget.left : 0 },
   };

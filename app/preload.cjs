@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('a11y', {
   },
   runs: call('runs:list'),
   summary: call('runs:summary'),
+  readingPages: call('reading:pages'),
+  readingPage: call('reading:page'),
   openReport: call('report:open'),
   openFolder: call('folder:open'),
   savePdf: call('report:pdf'),

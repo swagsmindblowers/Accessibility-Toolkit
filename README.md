@@ -32,6 +32,7 @@ Options:
 | `--keep-query` | Scan pages that differ only by query string separately. By default they count as one page and the first one found is scanned. |
 | `--delay ms` | Pause between page loads (default 500). |
 | `--concurrency N` | Scan up to N pages at once (default 1, maximum 4). Page loads still start no closer together than `--delay`, so the load on the site stays polite. |
+| `--sight N` | Give the first N pages scanned the heavier visual pass: 8 renders (normal, 200% zoom, 320px, Windows High Contrast, dark, greyscale, two colour blindness simulations), contrast over pictures and gradients, form box edges, phone tap targets, and reading words inside pictures. Needs `--screenshots` to put the pictures in the report. Default 0. The screen reader transcript and its checks run on every page. |
 | `--debug` | Log every link found on every page and why it was queued or skipped (other site, skipped extension, already seen, query variant, robots.txt). Use this when coverage looks too low. |
 
 Reading level is only worked out when a page has at least 300 words of main text, and the word count is shown next to the score.
@@ -48,6 +49,11 @@ Only run it on sites you own or have permission to test.
 Windows is the first supported platform. The installer is not signed unless `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` are set (see the workflow), so Windows will show a "protected your PC" screen on first run. The app does not bundle a browser: it uses Google Chrome or Microsoft Edge, which Windows 10 and 11 include. Set `A11Y_APP_BINARY` to test a built app with `npm run eval:app`.
 
 Results are saved to `Documents/Accessibility Checks/<site>-<date>/`: `report.html`, `report.md`, `results.json`, `session.json` (the human-testing steps and answers) and `screenshots/`.
+
+## What each sense checks
+- **Reading** (every page): a transcript of what a screen reader would announce, built from Chrome's accessibility tree; links with the same name going to different places; controls whose spoken name leaves out their visible label (voice control); reading order that differs from visual order; keyboard focus jumping back up the page.
+- **Sight** (pages chosen by `--sight`): renders in 8 modes; text over pictures and gradients measured from the pixels (settles most of axe's "needs a person" contrast list); useless alt text; form boxes whose edge cannot be seen; tap targets under 24 px at phone width; words inside pictures compared with their alt text (offline OCR, English).
+- All of these are labelled heuristics where they can be wrong. None of it replaces a real screen reader or real users. Colour-only meaning is not judged by the tool: the greyscale and colour blindness renders go into the report and the human-testing session.
 
 ## Use the engine from your own code
 The command line is a thin wrapper around `engine/index.mjs`, which the desktop app and any hosted service will use too.

@@ -18,6 +18,8 @@ const TEST = process.env.A11Y_APP_TEST === '1';
 if (TEST || process.env.A11Y_NO_SANDBOX) app.commandLine.appendSwitch('no-sandbox');
 const runsRoot = TEST && process.env.A11Y_RUNS_DIR ? process.env.A11Y_RUNS_DIR : path.join(app.getPath('documents'), 'Accessibility Checks');
 const SIZES = { quick: 10, standard: 50, thorough: 150 };
+// how many pages also get the heavier visual pass (zoom, colours, contrast over pictures, picture text)
+const SIGHT = { quick: 3, standard: 10, thorough: 25 };
 
 let win = null;
 let current = null; // { ac, dir } while a check is running
@@ -71,7 +73,7 @@ ipcMain.handle('audit:start', async (e, { address, size, consent } = {}) => {
   current = { ac, dir };
   (async () => {
     try {
-      const results = await runAudit({ target: a.url, maxPages, sitemap: true, concurrency: 2, screenshots: true, signal: ac.signal }, send);
+      const results = await runAudit({ target: a.url, maxPages, sitemap: true, concurrency: 2, screenshots: true, senses: { reading: true, sight: SIGHT[size] }, signal: ac.signal }, send);
       if (results.pages.length === 0) {
         await fs.rm(dir, { recursive: true, force: true });
         send({ type: 'finished', empty: true, message: results.cancelled ? 'The check was stopped before any page was checked.' : 'No pages could be checked. Please check the address and your internet connection.' });
@@ -100,6 +102,19 @@ ipcMain.handle('runs:summary', async (e, dir) => {
 });
 
 const openPath = async (p) => { if (TEST) return { ok: true, path: p }; const err = await shell.openPath(p); return err ? { ok: false, error: err } : { ok: true, path: p }; };
+// The "hear a page read aloud" screen: the list of pages, and the lines for one page, from the saved results.
+ipcMain.handle('reading:pages', async (e, dir) => {
+  guard(e);
+  const r = JSON.parse(await fs.readFile(path.join(dirArg(runsRoot, dir), 'results.json'), 'utf8'));
+  return r.pages.map((p, index) => ({ index, url: p.url, title: p.title || p.url, lines: p.reading && p.reading.lines ? p.reading.lines.length : 0 })).filter((p) => p.lines > 0);
+});
+ipcMain.handle('reading:page', async (e, { dir, index } = {}) => {
+  guard(e);
+  const r = JSON.parse(await fs.readFile(path.join(dirArg(runsRoot, dir), 'results.json'), 'utf8'));
+  const p = r.pages[index];
+  if (!p || !p.reading || !p.reading.lines) throw new Error('No reading for that page.');
+  return { title: p.title || p.url, url: p.url, lines: p.reading.lines, truncated: !!p.reading.truncated, total: p.reading.totalLines };
+});
 ipcMain.handle('report:open', async (e, dir) => { guard(e); return openPath(path.join(dirArg(runsRoot, dir), 'report.html')); });
 ipcMain.handle('folder:open', async (e, dir) => { guard(e); return openPath(dirArg(runsRoot, dir)); });
 ipcMain.handle('link:open', async (e, url) => {

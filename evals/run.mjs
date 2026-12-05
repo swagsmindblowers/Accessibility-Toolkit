@@ -500,6 +500,12 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
     !sesText.includes('—') && !/\b(is|are) (now )?(accessible|compliant|conformant)\b/i.test(sesText));
   check('every step that involves a form warns against sending real data to the live site',
     ses.steps.filter((s) => s.group === 'forms' || s.group === 'journey').every((s) => s.instructions.some((t) => /Do not send a real enquiry/.test(t))));
+  const withSenses = generateSession({ ...results, pages: results.pages.map((p, i) => (i === 0 ? { ...p, sight: { modes: [] } } : p)) }, { now: new Date('2026-12-05T10:00:00Z') });
+  check('session: a "compare what this app reads aloud" step exists when transcripts were captured', ses.steps.some((s) => /reads aloud with a real screen reader/.test(s.title)) && ses.steps.find((s) => /reads aloud with a real screen reader/.test(s.title)).instructions.some((t) => /Hear a page read aloud/.test(t)));
+  check('session: a "grey and colour blind pictures" step exists only when the visual pass ran', !ses.steps.some((s) => /colour blind pictures/.test(s.title)) && withSenses.steps.some((s) => /colour blind pictures/.test(s.title)));
+  const noReading = generateSession({ ...results, pages: results.pages.map((p) => ({ ...p, reading: undefined })) });
+  check('session: no "hear it" step when there are no transcripts', !noReading.steps.some((s) => /reads aloud with a real screen reader/.test(s.title)));
+  check('session: the new steps are in plain words with no em dashes or accessibility claims', !JSON.stringify(withSenses).includes('\u2014') && !/\b(is|are) (now )?(accessible|compliant|conformant)\b/i.test(JSON.stringify(withSenses)));
   check('session names Narrator and NVDA first (Windows first)', ses.steps.some((s) => /Narrator/.test(s.instructions.join(' '))) && ses.steps.some((s) => /NVDA/.test(s.instructions.join(' '))));
   check('every page a step points at was actually scanned', ses.steps.every((s) => !s.page || results.pages.some((p) => p.url === s.page)));
   // recorder

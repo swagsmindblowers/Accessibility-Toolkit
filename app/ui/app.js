@@ -1,8 +1,8 @@
 // Screen logic. Plain JavaScript, no framework. Text is always set with textContent, never as HTML.
 'use strict';
 const $ = (id) => document.getElementById(id);
-const SCREENS = ['home', 'progress', 'results', 'session'];
-const TITLES = { home: 'Check your website', progress: 'Checking your website', results: 'Your results', session: 'Check it with a real person' };
+const SCREENS = ['home', 'progress', 'results', 'session', 'hear'];
+const TITLES = { home: 'Check your website', progress: 'Checking your website', results: 'Your results', session: 'Check it with a real person', hear: 'Hear a page read aloud' };
 const SEVERITY = { Critical: 'Fix first', High: 'Serious', Medium: 'Moderate', Low: 'Minor' };
 const RESULTS = [['worked', 'It worked'], ['did-not-work', 'It did not work'], ['could-not-do', 'I could not do it']];
 const ESTIMATES = {
@@ -115,6 +115,10 @@ function showResults(s, fresh) {
       el('p', {}, el('strong', { text: 'What to do: ' }), document.createTextNode(t.fix)),
       el('p', { class: 'hint', text: `Found on ${t.pages} page${t.pages === 1 ? '' : 's'}.` })));
   }
+  $('open-hear').hidden = !s.hasReading;
+  const took = $('res-took');
+  took.hidden = s.elapsedSeconds == null;
+  if (s.elapsedSeconds != null) took.textContent = `The check took ${s.elapsedSeconds < 90 ? s.elapsedSeconds + ' seconds' : Math.round(s.elapsedSeconds / 60) + ' minutes'}${s.sightPages ? `, and looked more closely at ${s.sightPages} page${s.sightPages === 1 ? '' : 's'} (zoomed in, in different colours, and at the pictures)` : ''}.`;
   $('res-message').textContent = '';
   show('results', fresh ? 'The check is finished.' : undefined);
 }
@@ -132,6 +136,92 @@ $('save-pdf').addEventListener('click', async () => {
 });
 $('again').addEventListener('click', async () => { await loadRuns(); show('home'); });
 $('start-session').addEventListener('click', openSession);
+$('open-hear').addEventListener('click', openHear);
+
+// ---------- hear a page read aloud ----------
+// Each line is spoken on its own. Chrome cuts off long utterances, and this also lets us mark the line being read.
+let hearLines = []; let hearState = 'stopped';   // 'stopped' | 'playing' | 'paused'
+const speech = () => window.speechSynthesis;
+
+function hearVoices() {
+  const sel = $('hear-voice'); sel.textContent = '';
+  const voices = speech() && speech().getVoices ? speech().getVoices() : [];
+  const english = voices.filter((v) => /^en/i.test(v.lang));
+  for (const v of (english.length ? english : voices)) sel.append(el('option', { value: v.name, text: `${v.name} (${v.lang})` }));
+  $('hear-novoice').hidden = voices.length > 0;
+  $('hear-play').disabled = voices.length === 0;
+  return voices;
+}
+
+function hearMark(i) {
+  [...$('hear-lines').children].forEach((li, k) => { if (k === i) li.setAttribute('aria-current', 'true'); else li.removeAttribute('aria-current'); });
+  const cur = $('hear-lines').children[i]; if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
+}
+
+function hearSetState(state, text) {
+  hearState = state;
+  $('hear-status').textContent = text;
+  $('hear-pause').textContent = state === 'paused' ? 'Carry on' : 'Pause';
+  $('hear-pause').disabled = state === 'stopped';
+  $('hear-stop').disabled = state === 'stopped';
+}
+
+function hearSpeak(i) {
+  if (hearState !== 'playing') return;
+  if (i >= hearLines.length) { hearMark(-1); hearSetState('stopped', 'Finished reading the page.'); announce('Finished reading the page.'); return; }
+  hearMark(i);
+  const u = new SpeechSynthesisUtterance(hearLines[i]);
+  const voice = (speech().getVoices() || []).find((v) => v.name === $('hear-voice').value);
+  if (voice) { u.voice = voice; u.lang = voice.lang; }
+  u.rate = parseFloat($('hear-rate').value) || 1;
+  u.onend = () => { if (hearState === 'playing') hearSpeak(i + 1); };
+  u.onerror = (ev) => { if (hearState === 'playing' && ev.error !== 'canceled' && ev.error !== 'interrupted') hearSpeak(i + 1); };
+  speech().speak(u);
+}
+
+function hearStop(text) {
+  if (speech()) speech().cancel();
+  hearMark(-1);
+  hearSetState('stopped', text || '');
+}
+
+async function hearLoadPage() {
+  hearStop('');
+  const idx = parseInt($('hear-page').value, 10);
+  const r = await window.a11y.readingPage({ dir: currentDir, index: idx });
+  hearLines = r.lines;
+  const ol = $('hear-lines'); ol.textContent = '';
+  for (const l of hearLines) ol.append(el('li', { text: l }));
+  const more = $('hear-more');
+  more.hidden = !r.truncated;
+  if (r.truncated) more.textContent = `Only the first ${hearLines.length} of ${r.total} things are shown and read here. The report has the rest.`;
+}
+
+async function openHear() {
+  const pages = await window.a11y.readingPages(currentDir);
+  const sel = $('hear-page'); sel.textContent = '';
+  for (const p of pages) sel.append(el('option', { value: String(p.index), text: `${p.title} (${p.lines} things)` }));
+  hearVoices();
+  if (speech() && 'onvoiceschanged' in speech()) speech().onvoiceschanged = () => { if (!$('screen-hear').hidden) hearVoices(); };
+  hearSetState('stopped', '');
+  if (pages.length) await hearLoadPage();
+  show('hear');
+}
+
+$('hear-page').addEventListener('change', hearLoadPage);
+$('hear-play').addEventListener('click', () => {
+  if (!speech()) return;
+  hearStop('');
+  hearSetState('playing', 'Reading the page aloud.');
+  announce('Reading the page aloud.');
+  hearSpeak(0);
+});
+$('hear-pause').addEventListener('click', () => {
+  if (hearState === 'playing') { speech().pause(); hearSetState('paused', 'Paused.'); announce('Paused.'); }
+  else if (hearState === 'paused') { speech().resume(); hearSetState('playing', 'Reading the page aloud.'); announce('Carrying on.'); }
+});
+$('hear-stop').addEventListener('click', () => { hearStop('Stopped.'); announce('Stopped.'); });
+$('hear-back').addEventListener('click', async () => { hearStop(''); showResults(await window.a11y.summary(currentDir)); });
 
 // ---------- human session ----------
 function sessionProgressText(p) { return `${p.done} of ${p.total} steps done${p.failed ? `, ${p.failed} with a problem` : ''}.`; }

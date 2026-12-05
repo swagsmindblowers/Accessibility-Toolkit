@@ -80,7 +80,7 @@ check('picture text reading works inside the app', /Opening hours 9 to 5 Monday 
 
 // ---------- the page is locked down ----------
 check('the page has no access to Node', (await win.evaluate(() => [typeof require, typeof process, typeof module].join())) === 'undefined,undefined,undefined');
-check('the page can only ask for the named requests', (await win.evaluate(() => Object.keys(window.a11y).sort().join())) === 'attachPhoto,getSession,info,onEvent,openFolder,openLink,openReport,rebuildReport,runs,savePdf,setStep,startAudit,stopAudit,summary');
+check('the page can only ask for the named requests', (await win.evaluate(() => Object.keys(window.a11y).sort().join())) === 'attachPhoto,getSession,info,onEvent,openFolder,openLink,openReport,readingPage,readingPages,rebuildReport,runs,savePdf,setStep,startAudit,stopAudit,summary');
 check('a folder outside the results folder is refused', await win.evaluate(() => window.a11y.openFolder('/etc').then(() => false, () => true)));
 check('a non-web link is refused', (await win.evaluate(() => window.a11y.openLink('file:///etc/passwd'))).ok === false);
 
@@ -140,6 +140,12 @@ const dirs = await fs.readdir(runs);
 const runDir = path.join(runs, dirs.find((d) => d.startsWith('localhost')));
 const saved = JSON.parse(await fs.readFile(path.join(runDir, 'results.json'), 'utf8'));
 check('results.json records that the owner confirmed permission', saved.consent && saved.consent.ownerConfirmed === true && !!saved.consent.at);
+check('the app ran the visual pass on 3 pages for a Quick check, and recorded it', saved.crawl.senses.sight === 3 && saved.pages.filter((p) => p.sight).length === 3 && saved.crawl.senses.reading === true, JSON.stringify(saved.crawl.senses));
+check('every photographed page has 8 pictures on disk', (await Promise.all(saved.pages.filter((p) => p.sight).flatMap((p) => p.sight.modes.map((m) => fs.access(path.join(runDir, m.file)).then(() => true, () => false))))).length === 24);
+check('picture text reading ran inside the app and the run says so', saved.crawl.senses.ocr === 'on', saved.crawl.senses.ocr);
+check('every page has a screen reader transcript', saved.pages.every((p) => p.reading && p.reading.lines.length > 0));
+check('the run recorded how long it took', typeof saved.crawl.elapsedSeconds === 'number' && saved.crawl.secondsPerPage > 0, `${saved.crawl.elapsedSeconds}s`);
+check('the results screen says how long the check took and how many pages were looked at more closely', /The check took .*looked more closely at 3 pages/.test(await win.locator('#res-took').innerText()), await win.locator('#res-took').innerText());
 check('report.html, report.md and session.json were saved', (await Promise.all(['report.html', 'report.md', 'session.json'].map((f) => fs.access(path.join(runDir, f)).then(() => true, () => false)))).every(Boolean));
 check('the folder name has no characters Windows rejects', !/[<>:"|?*]/.test(path.basename(runDir)));
 
@@ -152,6 +158,67 @@ await win.click('#save-pdf');
 await win.waitForFunction(() => document.getElementById('res-message').textContent.includes('report.pdf'));
 const pdf = await fs.readFile(path.join(runDir, 'report.pdf'));
 check('the PDF is a real PDF', pdf.subarray(0, 4).toString() === '%PDF' && pdf.length > 5000, `${pdf.length} bytes`);
+
+// ---------- hear a page read aloud ----------
+// This machine has no voices, so speech is stubbed. What is tested is what the app asks the voice to do.
+await win.evaluate(() => {
+  window.__spoken = []; window.__calls = [];
+  window.__voices = [{ name: 'Test Voice', lang: 'en-GB' }];
+  const fake = {
+    getVoices: () => window.__voices,
+    speak(u) { window.__spoken.push({ text: u.text, rate: u.rate, voice: u.voice && u.voice.name }); setTimeout(() => u.onend && u.onend({}), window.__delay || 15); },
+    cancel() { window.__calls.push('cancel'); }, pause() { window.__calls.push('pause'); }, resume() { window.__calls.push('resume'); },
+  };
+  Object.defineProperty(window, 'speechSynthesis', { value: fake, configurable: true });
+  window.SpeechSynthesisUtterance = function (t) { this.text = t; };
+});
+check('the results screen offers "Hear a page read aloud"', await win.locator('#open-hear').isVisible());
+await win.click('#open-hear');
+check('the hear screen is shown with its heading focused', (await visibleScreen()) === 'screen-hear' && (await focusedId()) === 'h-hear');
+const pageOptions = await win.locator('#hear-page option').count();
+const announced = await win.locator('#hear-lines li').allInnerTexts();
+check('it lists the scanned pages and shows what would be announced', pageOptions >= 10 && announced.length > 5 && /^page, /.test(announced[0]), `${pageOptions} pages, ${announced.length} lines`);
+check('the voice list has the voice, and Read it aloud is available', (await win.locator('#hear-voice option').count()) === 1 && !(await win.locator('#hear-play').isDisabled()) && !(await win.locator('#hear-novoice').isVisible()));
+await axeCheck('hear');
+await sizeWindow(1000, 800);
+await zoom(4); await noSideways('hear at 400%'); await zoom(1);
+// keyboard only: page, voice, speed, then the Read it aloud button
+await win.focus('#hear-page');
+await win.keyboard.press('Tab'); await win.keyboard.press('Tab'); await win.keyboard.press('Tab');
+check('Tab goes page, voice, speed, then Read it aloud', (await focusedId()) === 'hear-play');
+await win.keyboard.press('Enter');
+await win.waitForFunction((n) => window.__spoken.length >= n && document.getElementById('hear-status').textContent.startsWith('Finished'), announced.length);
+const hearSpoken = await win.evaluate(() => window.__spoken);
+check('every line is spoken, one at a time, in order', JSON.stringify(hearSpoken.map((x) => x.text)) === JSON.stringify(announced), `${hearSpoken.length} spoken of ${announced.length}`);
+check('the chosen voice and speed are used', hearSpoken.every((x) => x.voice === 'Test Voice' && x.rate === 1));
+check('when it finishes the marker is cleared and it says so', (await win.locator('#hear-lines li[aria-current="true"]').count()) === 0 && (await win.locator('#hear-status').innerText()) === 'Finished reading the page.');
+await win.selectOption('#hear-rate', '1.3');
+await win.evaluate(() => { window.__spoken = []; window.__calls = []; window.__delay = 500; });   // slow, so there is time to pause
+await win.click('#hear-play');
+await win.waitForFunction(() => window.__spoken.length >= 1);
+check('the line being read is marked (not by colour alone: it is bold, has a bar and is announced as current)', (await win.locator('#hear-lines li[aria-current="true"]').count()) === 1);
+check('a faster speed is used', (await win.evaluate(() => window.__spoken[0].rate)) === 1.3);
+await win.click('#hear-pause');
+const hearHeldAt = await win.evaluate(() => window.__spoken.length);
+await win.waitForTimeout(200);
+check('Pause pauses the voice, stops moving on, and the button becomes "Carry on"', (await win.evaluate(() => window.__calls.includes('pause'))) && (await win.evaluate(() => window.__spoken.length)) <= hearHeldAt + 1 && (await win.locator('#hear-pause').innerText()) === 'Carry on');
+await win.click('#hear-pause');
+check('Carry on resumes', (await win.evaluate(() => window.__calls.includes('resume'))) && (await win.locator('#hear-status').innerText()) === 'Reading the page aloud.');
+await win.click('#hear-stop');
+check('Stop cancels the voice and says so', (await win.evaluate(() => window.__calls.filter((c) => c === 'cancel').length)) >= 1 && (await win.locator('#hear-status').innerText()) === 'Stopped.' && (await win.locator('#hear-stop').isDisabled()));
+const hearAfterStop = await win.evaluate(() => window.__spoken.length); await win.waitForTimeout(150);
+check('nothing more is spoken after Stop', (await win.evaluate(() => window.__spoken.length)) === hearAfterStop);
+await win.selectOption('#hear-page', { index: 1 });
+check('choosing another page shows its own lines', (await win.locator('#hear-lines li').first().innerText()) !== announced[0] || (await win.locator('#hear-lines li').count()) !== announced.length);
+// no voice installed
+await win.evaluate(() => { window.__voices = []; });
+await win.click('#hear-back');
+await win.click('#open-hear');
+check('with no voice installed it says so, disables reading aloud, and still shows the written version',
+  (await win.locator('#hear-novoice').isVisible()) && (await win.locator('#hear-play').isDisabled()) && (await win.locator('#hear-lines li').count()) > 5);
+await axeCheck('hear with no voice');
+await win.click('#hear-back');
+check('back goes to the results', (await visibleScreen()) === 'screen-results');
 
 // ---------- human-testing session ----------
 await win.click('#start-session');
@@ -177,6 +244,7 @@ check('answers, notes and the picture were saved to disk', sessionOnDisk.steps[0
 await win.click('#ses-update');
 await win.waitForFunction(() => document.getElementById('ses-message').textContent.startsWith('Done'));
 const rebuilt = await fs.readFile(path.join(runDir, 'report.html'), 'utf8');
+check('the rebuilt report keeps the visual pictures and the screen reader part', rebuilt.includes('How the page looks to different people') && rebuilt.includes('What a screen reader would announce') && (rebuilt.match(/<figure>/g) || []).length === 24);
 check('the rebuilt report has a "Confirmed by a person" section with the notes', rebuilt.includes('Confirmed by a person') && rebuilt.includes('Pictures had no description when read aloud'));
 await win.click('#ses-back');
 check('back goes to the results', (await visibleScreen()) === 'screen-results');

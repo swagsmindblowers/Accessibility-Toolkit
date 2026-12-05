@@ -39,6 +39,15 @@ The check goes gently, a couple of pages at a time with a pause between each, so
 
 Each problem says how it was found. "A fixed test" is reliable. "A measurement that can be wrong" means please look at it yourself before acting.
 
+## Hear your pages and see them the way others do
+After a check you can choose **Hear a page read aloud**. The app reads one of your pages aloud with a voice on your computer, the way a screen reader might, and shows the words on screen as it goes. Listen for things that make no sense without the picture, such as "button, no name" or a row of links that all say "Read more". If your computer has no voice installed, the app tells you and still shows the written version.
+
+The full report has a section called **How your site looks and sounds to different people**. It shows what a screen reader would announce for your pages, and pictures of the top of some pages zoomed in, on a small phone, in Windows High Contrast, in dark mode, in black and white, and as people with two kinds of colour blindness may see it. The colour blindness pictures are simulations, so they only approximate what people see.
+
+The check also reads the words inside your pictures and compares them with the picture descriptions, measures text that sits on top of a picture, and looks for form boxes and buttons that are hard to see or tap. These are estimates, and each problem says how it was found.
+
+This looks more closely at only some pages, the first few in a Quick check and more in a Thorough one, so it stays reasonably quick. All pages get the screen reader part.
+
 ## Check it with a real person
 A computer cannot tell whether a page makes sense when read aloud, whether captions are right, or whether a form is easy to complete. Select **Check it with a real person** for a list of steps tailored to your website. Windows has a built-in screen reader called Narrator, and NVDA is free, so you can try this yourself. Your answers are saved as you go, and you can add them to the report. The report only claims something was checked by a person when you have done it.
 
@@ -46,7 +55,9 @@ The most valuable step is the last one: ask people who use assistive technology 
 
 ## What this cannot tell you
 - It cannot tell you that your website is accessible or meets the law. Nothing automatic can.
-- It cannot judge whether pictures are described well, whether captions are accurate, or whether your writing is easy to understand.
+- It cannot judge whether pictures are described well, whether captions are accurate, or whether your writing is easy to understand. It can spot descriptions that are plainly useless, such as a file name.
+- What the app reads aloud and shows is an approximation. Real screen readers such as Narrator, NVDA, JAWS and VoiceOver word things differently, and the colour blindness pictures are simulations.
+- Reading words inside pictures works for English text only, and can miss stylised or very small lettering.
 - It does not look inside PDFs, behind logins, or at pages it could not reach.
 - Parts of your pages supplied by other companies, such as an embedded map, are listed separately because you usually cannot fix them yourself.
 - It only checks the pages it visited. A quick check covers a small sample.
