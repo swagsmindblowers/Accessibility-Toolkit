@@ -5,7 +5,7 @@
 //   target: 'https://example.org'        start address (crawl mode), or
 //   urls: ['https://...', ...]           explicit list (no crawling),
 //   maxPages = 12, delay = 500 (ms), sitemap = false, keepQuery = false, debug = false,
-//   senses = { reading: true, sight: 0 },
+//   senses = { reading: true, sight: 0 }   sight = how many pages get the visual renders (zoom, colours, and so on),
 //   screenshots = false (keep a small JPEG of each page in memory as page._shot),
 //   chromePath, noSandbox, signal (AbortSignal to cancel)
 // }
@@ -191,6 +191,7 @@ export async function runAudit(config, onEvent = () => {}) {
     nextSlot = at + delay;
     if (at > now) await sleep(at - now);
   };
+  let sightGiven = 0;
   let startedCount = 0;
   let seq = 0;
   const scanOne = async (entry) => {
@@ -279,7 +280,10 @@ export async function runAudit(config, onEvent = () => {}) {
       }
 
       const custom = await runCustomChecks(page, { site });
-      const sensed = await runSenses(page, { config, site });
+      // The first N pages scanned get the heavy visual pass. Pages are picked section by section, so they span the site.
+      const sight = sightGiven < (config.senses?.sight ?? 0);
+      if (sight) sightGiven++;
+      const sensed = await runSenses(page, { config, site, sight });
       for (const f of sensed.findings) custom.findings.push(f);
       for (const f of sensed.thirdParty) thirdParty.push(f);
       for (const f of custom.thirdParty) thirdParty.push({ source: 'custom', ...f });
@@ -290,7 +294,7 @@ export async function runAudit(config, onEvent = () => {}) {
         axe: { violations, needsReview, needsReviewThirdParty, passes: axe.passes.length },
         custom: custom.findings, thirdParty,
         meta: { ...custom.meta, cms: cmsFromSignals(await page.evaluate(collectCmsSignals)) },
-        reading: sensed.reading, timing: sensed.timing,
+        reading: sensed.reading, timing: sensed.timing, _renders: sensed.renders,
       });
       onEvent({ type: 'page-done', index: pages.length, url: landed });
     } catch (e) {

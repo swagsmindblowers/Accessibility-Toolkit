@@ -50,6 +50,8 @@ a,small,summary,h1,h2,h3,h4{overflow-wrap:anywhere}
 th{background:var(--soft)}
 code,pre{font:.9rem/1.4 ui-monospace,Consolas,monospace;background:var(--soft);word-break:break-word;white-space:pre-wrap}
 img{max-width:100%;height:auto;border:1px solid var(--line)}
+figure{margin:1rem 0}
+ol{padding-left:1.5rem}
 details{margin:.5rem 0}
 summary{cursor:pointer;font-weight:600}
 @media print{.skip{display:none}details>*{display:block}a{color:inherit}}
@@ -69,8 +71,8 @@ ${who.length ? `<p><strong>Who it affects:</strong> ${esc(who.join(', '))}.</p>`
 ${esc(METHOD_WORDS[i.method] || '')}</p></div>`;
 }
 
-// opts: { results, comparison?, session?, shots? (Map page url -> data URI), maxShots = 40 }
-export function renderHtmlReport({ results, comparison = null, session = null, shots = new Map(), maxShots = 40 }) {
+// opts: { results, comparison?, session?, shots? (Map page url -> data URI), renders? (Map page url -> [{mode,label,describe,uri}]), maxShots = 40 }
+export function renderHtmlReport({ results, comparison = null, session = null, shots = new Map(), renders = new Map(), maxShots = 40 }) {
   const { issues, thirdPartyIssues, pages, crawl } = results;
   const site = (() => { try { return new URL(results.target).hostname; } catch { return results.target; } })();
   const cms = results.cms;
@@ -126,6 +128,38 @@ export function renderHtmlReport({ results, comparison = null, session = null, s
 <table><caption>Human testing results</caption><thead><tr><th scope="col">Step</th><th scope="col">Result</th><th scope="col">Notes</th></tr></thead><tbody>
 ${session.steps.map((s) => `<tr><th scope="row">${esc(s.title)}</th><td>${esc(RESULT_WORDS[s.result] || 'Not done yet')}</td><td>${esc(s.notes || '')}</td></tr>`).join('')}
 </tbody></table>`);
+  }
+
+  // ---- how the site looks and sounds to different people (reading and sight senses) ----
+  const readPages = pages.filter((p) => p.reading && p.reading.lines).slice(0, 5);
+  if (readPages.length || renders.size) {
+    out.push(`<h2 id="senses">How your site looks and sounds to different people</h2>
+<p>These are approximations to help you see what some visitors meet. They are not what real assistive technology does, and they are no substitute for asking people who use it.</p>`);
+    if (readPages.length) {
+      out.push(`<h3 id="reader">What a screen reader would announce</h3>
+<p>A screen reader reads a page aloud from top to bottom. This is Chrome's own picture of the page, in reading order. Real screen readers such as Narrator, NVDA, JAWS and VoiceOver word things a little differently. Look for items marked "(no name)" or "(no description)", and ask whether the headings alone would tell you what the page is about.</p>`);
+      for (const p of readPages) {
+        const r = p.reading; const st = r.stats || {};
+        const shown = r.lines.slice(0, 60);
+        out.push(`<details><summary>${esc(p.title || p.url)}: ${esc(r.totalLines)} things announced</summary>
+<p>${esc(st.headings ?? 0)} heading${st.headings === 1 ? '' : 's'}, ${esc(st.links ?? 0)} link${st.links === 1 ? '' : 's'}, ${esc(st.buttons ?? 0)} button${st.buttons === 1 ? '' : 's'}, ${esc(st.fields ?? 0)} form field${st.fields === 1 ? '' : 's'}.
+${st.unnamedLinks || st.unnamedButtons || st.unnamedFields || st.imagesNoDescription ? `Without a name or description: ${esc(st.unnamedLinks || 0)} link${st.unnamedLinks === 1 ? '' : 's'}, ${esc(st.unnamedButtons || 0)} button${st.unnamedButtons === 1 ? '' : 's'}, ${esc(st.unnamedFields || 0)} field${st.unnamedFields === 1 ? '' : 's'}, ${esc(st.imagesNoDescription || 0)} image${st.imagesNoDescription === 1 ? '' : 's'}.` : 'Every link, button, field and picture on this page has a name.'}</p>
+<ol>${shown.map((l) => `<li>${esc(l)}</li>`).join('')}</ol>
+${r.lines.length > shown.length ? `<p>Showing the first ${shown.length} of ${esc(r.totalLines)}. The full list is in results.json.</p>` : ''}
+${r.headings && r.headings.length ? `<p><strong>Headings, as an outline:</strong></p><ul>${r.headings.slice(0, 40).map((h) => `<li>Level ${esc(h.level)}: ${esc(h.text || '(empty)')}</li>`).join('')}</ul>` : '<p>This page has no headings.</p>'}</details>`);
+      }
+      if (pages.filter((p) => p.reading && p.reading.lines).length > readPages.length) out.push(`<p>Shown for the first ${readPages.length} pages. All pages are in results.json.</p>`);
+    }
+    if (renders.size) {
+      out.push(`<h3 id="looks">How the page looks to different people</h3>
+<p>The top of the page, as it looks in different situations. Look for text you can no longer read, buttons or boxes that disappear, things that overlap, and anything you could only tell apart by colour. The colour blindness pictures are simulations and only approximate what people see.</p>`);
+      for (const [url, list] of renders) {
+        const pg = pages.find((p) => p.url === url) || { title: url };
+        out.push(`<details><summary>${esc(pg.title || url)}</summary>${list.map((m) => `<figure><figcaption><strong>${esc(m.label)}</strong></figcaption><img src="${m.uri}" alt="The top of the page titled ${esc(pg.title || url)}, ${esc(m.describe)}."></figure>`).join('')}</details>`);
+      }
+      const sampled = pages.filter((p) => p.sight).length;
+      if (sampled > renders.size) out.push(`<p>Pictures are shown here for ${renders.size} of the ${sampled} pages that were photographed, to keep this file small. The rest are in the screenshots folder next to this report.</p>`);
+    }
   }
 
   out.push(`<h2 id="pages">Pages checked</h2><table><caption>Every page the tool checked</caption><thead><tr><th scope="col">Page</th><th scope="col">Problems</th><th scope="col">Reading level of main text</th></tr></thead><tbody>`);

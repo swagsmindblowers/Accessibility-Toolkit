@@ -18,11 +18,24 @@ export async function writeResults(outDir, r, opts = {}) {
     p.screenshot = `screenshots/${String(i + 1).padStart(3, '0')}.jpg`;
     await fs.writeFile(path.join(outDir, p.screenshot), p._shot);
   }
+  // the visual renders (zoom, forced colours, greyscale and so on) for the pages that were sampled
+  const renderUris = new Map();
+  for (const [i, p] of r.pages.entries()) {
+    if (!p._renders || !p._renders.length) continue;
+    await fs.mkdir(path.join(outDir, 'screenshots'), { recursive: true });
+    p.sight = { modes: [] };
+    for (const m of p._renders) {
+      const file = `screenshots/${String(i + 1).padStart(3, '0')}-${m.mode}.jpg`;
+      await fs.writeFile(path.join(outDir, file), m.bytes);
+      p.sight.modes.push({ mode: m.mode, label: m.label, describe: m.describe, file, width: m.width, height: m.height });
+    }
+    renderUris.set(p.url, p._renders.map((m) => ({ mode: m.mode, label: m.label, describe: m.describe, uri: 'data:image/jpeg;base64,' + m.bytes.toString('base64') })));
+  }
   const shotUris = new Map(r.pages.filter((p) => p._shot).map((p) => [p.url, 'data:image/jpeg;base64,' + p._shot.toString('base64')]));
   await fs.writeFile(path.join(outDir, 'results.json'), JSON.stringify({
     schema: r.schema, cms: r.cms, target: r.target, started: r.started, cancelled: !!r.cancelled,
     consent: opts.consent || null, comparison: opts.comparison || null, crawl: r.crawl,
-    pages: r.pages.map(({ _shot, ...rest }) => rest),
+    pages: r.pages.map(({ _shot, _renders, ...rest }) => rest),
     issues: serial(r.issues), thirdPartyIssues: serial(r.thirdPartyIssues),
   }, null, 2));
   await fs.writeFile(path.join(outDir, 'report.md'), renderReport({
@@ -30,8 +43,8 @@ export async function writeResults(outDir, r, opts = {}) {
     thirdPartyIssues: r.thirdPartyIssues, crawl: r.crawl,
   }));
   await fs.writeFile(path.join(outDir, 'report.html'), renderHtmlReport({
-    results: { ...r, pages: r.pages.map(({ _shot, ...rest }) => rest) },
-    comparison: opts.comparison || null, session: opts.session || null, shots: shotUris,
+    results: { ...r, pages: r.pages.map(({ _shot, _renders, ...rest }) => rest) },
+    comparison: opts.comparison || null, session: opts.session || null, shots: shotUris, renders: renderUris,
   }));
 }
 
@@ -43,6 +56,15 @@ export async function rebuildReport(outDir, { session = null } = {}) {
     if (!p.screenshot) continue;
     try { shots.set(p.url, 'data:image/jpeg;base64,' + (await fs.readFile(path.join(outDir, p.screenshot))).toString('base64')); } catch { /* picture missing, skip it */ }
   }
-  await fs.writeFile(path.join(outDir, 'report.html'), renderHtmlReport({ results: r, comparison: r.comparison || null, session, shots }));
+  const renders = new Map();
+  for (const p of r.pages) {
+    if (!p.sight || renders.size >= 3) continue;
+    const list = [];
+    for (const m of p.sight.modes) {
+      try { list.push({ mode: m.mode, label: m.label, describe: m.describe, uri: 'data:image/jpeg;base64,' + (await fs.readFile(path.join(outDir, m.file))).toString('base64') }); } catch { /* missing picture, skip */ }
+    }
+    if (list.length) renders.set(p.url, list);
+  }
+  await fs.writeFile(path.join(outDir, 'report.html'), renderHtmlReport({ results: r, comparison: r.comparison || null, session, shots, renders }));
   return r;
 }

@@ -9,6 +9,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { rebuildReport } from '../engine/output.mjs';
 import { buildTranscript, joinText, MAX_LINES } from '../engine/senses/reading.mjs';
 import { runAudit } from '../engine/index.mjs';
 import { normaliseAddress } from '../app/address.mjs';
@@ -50,12 +51,16 @@ const outCrawl = path.join(here, '..', 'out-eval');
 const outKeep = path.join(here, '..', 'out-eval-keepquery');
 const outOrder = path.join(here, '..', 'out-eval-order');
 const outList = path.join(here, '..', 'out-eval-urls');
+const outSight = path.join(here, '..', 'out-eval-sight');
+const sightList = path.join(here, '..', 'out-eval-sight.txt');
 const listFile = path.join(here, '..', 'out-eval-urls.txt');
+await fs.writeFile(sightList, ['colours', 'reading-golden', 'short'].map((n) => `${ORIGIN()}/${n}.html`).join('\n') + '\n');
 await fs.writeFile(listFile, `# explicit list\n${ORIGIN()}/short.html\n\n${ORIGIN()}/search.html?q=a\n${ORIGIN()}/search.html?q=b\n`);
 
 let code = await run([ORIGIN() + '/', '--sitemap', '--max-pages', '20', '--screenshots'], outCrawl);
 if (code === 0) code = await run([ORIGIN() + '/', '--keep-query', '--max-pages', '20', '--concurrency', '3'], outKeep);
 if (code === 0) code = await run(['--urls', listFile], outList);
+if (code === 0) code = await run(['--urls', sightList, '--screenshots', '--sight', '2'], outSight);
 if (code === 0) code = await run([ORIGIN() + '/', '--max-pages', '2'], outOrder);
 server.close();
 if (code !== 0) process.exit(code);
@@ -274,6 +279,78 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
   check('reading checks: no false alarms on the other fixture pages', elsewhere.length === 0, elsewhere.join(', '));
   check('reading checks are labelled heuristics where context can excuse them', methodFor('custom', 'link-purpose-duplicate', false) === 'heuristic' && methodFor('custom', 'reading-order-mismatch', false) === 'heuristic' && methodFor('custom', 'label-in-name', false) === 'rule');
   check('reading checks have plain wording', ['label-in-name', 'link-purpose-duplicate', 'reading-order-mismatch', 'tab-order-jump'].every((k) => PLAIN['custom:' + k] && PLAIN['custom:' + k].fix));
+}
+
+// sight renders
+{
+  const sr = await readJson(outSight);
+  const sampled = sr.pages.filter((p) => p.sight);
+  check('sight: exactly the first 2 of 3 pages were photographed', sr.pages.length === 3 && sampled.length === 2 && !sr.pages[2].sight, sr.pages.map((p) => !!p.sight).join(','));
+  check('sight: each photographed page has all 8 modes', sampled.every((p) => p.sight.modes.length === 8 && ['normal', 'zoom200', 'reflow320', 'forced-colors', 'dark', 'greyscale', 'red-green', 'blue-yellow'].every((m) => p.sight.modes.some((x) => x.mode === m))));
+  const files = sampled.flatMap((p) => p.sight.modes.map((m) => path.join(outSight, m.file)));
+  const sizes = await Promise.all(files.map((f) => fs.stat(f).then((s) => s.size, () => -1)));
+  check('sight: every picture exists and is small (under 150 KB)', sizes.every((n) => n > 1000 && n < 150 * 1024), sizes.join(','));
+  check('sight: no picture bytes leak into results.json', !JSON.stringify(sr).includes('"bytes"') && !JSON.stringify(sr).includes('_renders'));
+  check('sight: the heavy pass is timed and stays under 6 seconds a page', sampled.every((p) => typeof p.timing.sight === 'number' && p.timing.sight < 6000), sampled.map((p) => p.timing.sight).join(','));
+  check('sight: pages that were not photographed carry no sight timing', !sr.pages[2].timing.sight);
+  check('sight: off by default (the main crawl photographed nothing)', results.pages.every((p) => !p.sight));
+
+  // decode the pictures and look at the pixels
+  let bz;
+  for (const a of [{ channel: 'chrome' }, {}]) { try { bz = await chromium.launch({ args: ['--no-sandbox'], ...a }); break; } catch { /* try next */ } }
+  const dp = await (await bz.newContext()).newPage();
+  const look = async (mode) => {
+    const b64 = (await fs.readFile(path.join(outSight, sampled[0].sight.modes.find((m) => m.mode === mode).file))).toString('base64');
+    return dp.evaluate(async (b64) => {
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
+      const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height; const x = c.getContext('2d'); x.drawImage(bmp, 0, 0);
+      const d = x.getImageData(0, 0, c.width, c.height).data; let chroma = 0;
+      for (let i = 0; i < d.length; i += 4) chroma = Math.max(chroma, Math.abs(d[i] - d[i + 1]), Math.abs(d[i + 1] - d[i + 2]), Math.abs(d[i] - d[i + 2]));
+      const at = (px, py) => { const o = (py * c.width + px) * 4; return [d[o], d[o + 1], d[o + 2]]; };
+      return { w: bmp.width, h: bmp.height, chroma, red: at(120, 70), green: at(340, 70), blue: at(560, 70), bg: at(Math.min(900, c.width - 5), Math.min(400, c.height - 5)) };
+    }, b64);
+  };
+  const L = {};
+  for (const m of ['normal', 'zoom200', 'reflow320', 'forced-colors', 'dark', 'greyscale', 'red-green', 'blue-yellow']) L[m] = await look(m);
+  check('sight: the pictures are the sizes they claim (1280, 640 and 320 wide)', L.normal.w === 1280 && L.zoom200.w === 640 && L.reflow320.w === 320, `${L.normal.w},${L.zoom200.w},${L.reflow320.w}`);
+  check('sight: the normal view really has colour', L.normal.chroma > 150 && L.normal.red[0] > 150 && L.normal.green[1] > 120 && L.normal.blue[2] > 150, JSON.stringify(L.normal));
+  check('sight: greyscale really is grey', L.greyscale.chroma < 12, `chroma ${L.greyscale.chroma}`);
+  check('sight: forced colours replaces the colours (the coloured blocks are gone)', L['forced-colors'].chroma < 40 && L['forced-colors'].red.every((v) => v > 240), JSON.stringify(L['forced-colors']));
+  check('sight: dark mode really is dark', L.dark.bg.every((v) => v < 60) && L.normal.bg.every((v) => v > 240), `${L.dark.bg} vs ${L.normal.bg}`);
+  const rg = (c) => c[0] - c[1];
+  check('sight: red-green simulation pulls red and green together', Math.abs(rg(L['red-green'].red) - rg(L['red-green'].green)) < 0.25 * Math.abs(rg(L.normal.red) - rg(L.normal.green)), `${Math.abs(rg(L['red-green'].red) - rg(L['red-green'].green))} vs ${Math.abs(rg(L.normal.red) - rg(L.normal.green))}`);
+  const bg_ = (c) => c[2] - c[1];
+  check('sight: blue-yellow simulation pulls blue and green together', Math.abs(bg_(L['blue-yellow'].blue) - bg_(L['blue-yellow'].green)) < 0.35 * Math.abs(bg_(L.normal.blue) - bg_(L.normal.green)), `${Math.abs(bg_(L['blue-yellow'].blue) - bg_(L['blue-yellow'].green))} vs ${Math.abs(bg_(L.normal.blue) - bg_(L.normal.green))}`);
+  check('sight: the simulations leave the blue block alone in red-green and the red block recognisably red-ish in blue-yellow', L['red-green'].blue[2] > 150 && L['blue-yellow'].red[0] > 150);
+  // the sight pass must not disturb the other checks on the same page
+  const mainRG = results.pages.find((p) => pathOf(p.url) === '/reading-golden.html');
+  const sightRG = sr.pages.find((p) => pathOf(p.url) === '/reading-golden.html');
+  const idsOf = (p) => [...p.custom.map((f) => 'c:' + f.id), ...p.axe.violations.map((v) => 'a:' + v.id)].sort().join();
+  check('sight: photographing a page does not change what the other checks find on it', idsOf(mainRG) === idsOf(sightRG), `${idsOf(mainRG)} vs ${idsOf(sightRG)}`);
+  check('sight: the transcript is still captured on photographed pages', JSON.stringify(sightRG.reading.lines) === JSON.stringify(expected.readingGolden.lines));
+
+  // the report
+  const rep = await fs.readFile(path.join(outSight, 'report.html'), 'utf8');
+  check('report: has the "looks and sounds" section, the screen reader part and the pictures part',
+    /How your site looks and sounds to different people/.test(rep) && /What a screen reader would announce/.test(rep) && /How the page looks to different people/.test(rep));
+  check('report: says the transcript and pictures are approximations, not real assistive technology', /approximations/.test(rep) && /simulations/.test(rep) && /Real screen readers/.test(rep));
+  check('report: shows the (no name) button from the known page in the transcript', /button, \(no name\)/.test(rep));
+  check('report: every picture has alt text that names the mode', (rep.match(/<figure>/g) || []).length === 16 && /alt="The top of the page titled Colours, in shades of grey/.test(rep) && !/<img(?![^>]*alt=)/.test(rep));
+  check('report: no em dashes and no accessibility claims', !rep.includes('\u2014') && !/\b(is|are) (fully |now )?(accessible|compliant|conformant)\b/i.test(rep.replace(/does not show that the site is accessible or that it meets any standard/g, '').replace(/Whether PDFs and other documents are accessible/g, '')));
+  await dp.goto(pathToFileURL(path.join(outSight, 'report.html')).href);
+  const axs = await new AxeBuilder({ page: dp }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();
+  check('report with pictures and transcripts: no axe violations', axs.violations.length === 0, axs.violations.map((v) => v.id + ' x' + v.nodes.length).join(', '));
+  await dp.setViewportSize({ width: 320, height: 640 });
+  check('report with pictures and transcripts: no sideways scrolling at 320px', await dp.evaluate(() => document.documentElement.scrollWidth <= 322));
+  await bz.close();
+  // the report can be rebuilt from disk (as the app does after a human-testing session) and keeps the pictures
+  await rebuildReport(outSight);
+  const rep2 = await fs.readFile(path.join(outSight, 'report.html'), 'utf8');
+  check('report: rebuilding it from the saved files keeps the pictures', (rep2.match(/<figure>/g) || []).length === 16);
+  // an audit without sight still renders the reading section and not the pictures part
+  const plain = await fs.readFile(path.join(outCrawl, 'report.html'), 'utf8');
+  check('report: without sight there is a screen reader part and no pictures part', /What a screen reader would announce/.test(plain) && !/How the page looks to different people/.test(plain));
 }
 
 // owner guide

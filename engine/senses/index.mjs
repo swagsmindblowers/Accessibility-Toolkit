@@ -1,11 +1,12 @@
 // Runs the senses for one page and returns what to add to that page's record.
 // Each sense is timed, so the app's time estimates come from measurements and not guesses.
 import { captureReading, readingChecks } from './reading.mjs';
+import { renderModes } from './sight.mjs';
 
 // config.senses = { reading: true, sight: N }  (sight is how many pages get the heavier visual pass; added next)
-export async function runSenses(page, { config = {}, site } = {}) {
+export async function runSenses(page, { config = {}, site, sight = false } = {}) {
   const senses = config.senses || {};
-  const out = { reading: null, findings: [], thirdParty: [], timing: {} };
+  const out = { reading: null, renders: null, findings: [], thirdParty: [], timing: {} };
   if (senses.reading !== false) {
     const t = Date.now();
     try {
@@ -19,6 +20,13 @@ export async function runSenses(page, { config = {}, site } = {}) {
       out.reading = { error: e.message };
     }
     out.timing.reading = Date.now() - t;
+  }
+  // The heavier visual pass, only for the pages the engine chose to sample. Runs last so nothing it changes
+  // (zoom, colour filters) can affect another check.
+  if (sight) {
+    const t = Date.now();
+    try { out.renders = await renderModes(page); } catch (e) { out.renders = []; }
+    out.timing.sight = Date.now() - t;
   }
   return out;
 }
