@@ -210,7 +210,9 @@ check('Stop cancels the voice and says so', (await win.evaluate(() => window.__c
 const hearAfterStop = await win.evaluate(() => window.__spoken.length); await win.waitForTimeout(150);
 check('nothing more is spoken after Stop', (await win.evaluate(() => window.__spoken.length)) === hearAfterStop);
 await win.selectOption('#hear-page', { index: 1 });
-check('choosing another page shows its own lines', (await win.locator('#hear-lines li').first().innerText()) !== announced[0] || (await win.locator('#hear-lines li').count()) !== announced.length);
+let otherPage = true;
+try { await win.waitForFunction(([first, n]) => { const li = document.querySelectorAll('#hear-lines li'); return li.length > 0 && (li[0].textContent !== first || li.length !== n); }, [announced[0], announced.length], { timeout: 10000 }); } catch { otherPage = false; }
+check('choosing another page shows its own lines', otherPage);
 // no voice installed
 await win.evaluate(() => { window.__voices = []; });
 await win.click('#hear-back');
