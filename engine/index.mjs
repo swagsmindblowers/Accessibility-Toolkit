@@ -15,6 +15,7 @@ import { runCustomChecks } from '../scanners/checks.mjs';
 import { personasFor, severityFor, wcagFromTags } from '../scanners/triage.mjs';
 import { aggregate } from '../scanners/report.mjs';
 import { enrichPages, SCHEMA_VERSION } from './enrich.mjs';
+import { collectCmsSignals, cmsFromSignals } from './plain.mjs';
 import { inPageArgs } from '../scanners/evidence.mjs';
 import {
   classifyLink, pageKey, parentSections, parseRobots, parseSitemap, roundRobinBySection, sameSite, sectionOf, siteKey,
@@ -277,7 +278,8 @@ export async function runAudit(config, onEvent = () => {}) {
         _seq: entry.seq, url: landed, requestedUrl: landed === url ? undefined : url, title: await page.title(),
         queryVariantsCollapsed: v ? [...v.variants] : [],
         axe: { violations, needsReview, needsReviewThirdParty, passes: axe.passes.length },
-        custom: custom.findings, thirdParty, meta: custom.meta,
+        custom: custom.findings, thirdParty,
+        meta: { ...custom.meta, cms: cmsFromSignals(await page.evaluate(collectCmsSignals)) },
       });
       onEvent({ type: 'page-done', index: pages.length, url: landed });
     } catch (e) {
@@ -329,7 +331,11 @@ export async function runAudit(config, onEvent = () => {}) {
     failures,
   };
 
-  return { schema: SCHEMA_VERSION, target, started, cancelled: !!(signal && signal.aborted), crawl, pages, issues, thirdPartyIssues };
+  // the platform most pages point to (null if none could be recognised)
+  const cmsCounts = {};
+  for (const p of pages) if (p.meta.cms) cmsCounts[p.meta.cms] = (cmsCounts[p.meta.cms] || 0) + 1;
+  const cms = Object.entries(cmsCounts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  return { schema: SCHEMA_VERSION, cms, target, started, cancelled: !!(signal && signal.aborted), crawl, pages, issues, thirdPartyIssues };
   } finally {
     await browser.close();
   }

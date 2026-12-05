@@ -8,7 +8,7 @@ const serial = (x) => x.map((i) => ({ ...i, pages: [...i.pages] }));
 export async function writeResults(outDir, r) {
   await fs.mkdir(outDir, { recursive: true });
   await fs.writeFile(path.join(outDir, 'results.json'), JSON.stringify({
-    schema: r.schema, target: r.target, started: r.started, crawl: r.crawl, pages: r.pages,
+    schema: r.schema, cms: r.cms, target: r.target, started: r.started, crawl: r.crawl, pages: r.pages,
     issues: serial(r.issues), thirdPartyIssues: serial(r.thirdPartyIssues),
   }, null, 2));
   await fs.writeFile(path.join(outDir, 'report.md'), renderReport({

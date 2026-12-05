@@ -30,7 +30,8 @@
       "/frame.html",
       "/trap.html",
       "/list.html",
-      "/recaptcha.html"
+      "/recaptcha.html",
+      "/wp.html"
     ],
     "mustScanOnce": [
       "/search.html"

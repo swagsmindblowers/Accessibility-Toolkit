@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runAudit } from '../engine/index.mjs';
+import { PLAIN, plainFor, topThree, cmsFromSignals, compareRuns } from '../engine/plain.mjs';
 import { scopeFor, methodFor, confidenceFor } from '../engine/enrich.mjs';
 import { classifyLink, pageKey, parseRobots, parseSitemap, parseUrlList, roundRobinBySection, sectionOf, siteKey } from '../scanners/crawl.mjs';
 
@@ -178,6 +179,46 @@ check('reCAPTCHA overflow is filed as third-party, not as the site\'s own reflow
   !!rc && !rc.custom.some((f) => f.id === 'reflow-320') && rc.thirdParty.some((f) => f.id === 'reflow-320'));
 const lst = results.pages.find((p) => pathOf(p.url) === '/list.html');
 check('list-style text is reported as not scored for a stated reason', !!lst && lst.meta.readability.reason === 'list-like');
+
+// plain-English layer
+{
+  const wp = results.pages.find((p) => pathOf(p.url) === '/wp.html');
+  check('platform detection recognises WordPress on the fixture page', !!wp && wp.meta.cms === 'wordpress');
+  check('results record the most common platform', results.cms === 'wordpress');
+  check('platform detection: wix, squarespace, shopify, none',
+    cmsFromSignals({ urls: ['https://static.wixstatic.com/a.png'] }) === 'wix'
+    && cmsFromSignals({ generator: 'Squarespace 7.1' }) === 'squarespace'
+    && cmsFromSignals({ urls: ['https://cdn.shopify.com/s/x.js'] }) === 'shopify'
+    && cmsFromSignals({ urls: ['/a.js'] }) === null);
+  const tt = topThree(results.issues);
+  check('top three returns at most 3, none advisory', tt.length > 0 && tt.length <= 3 && tt.every((t) => t.severity !== 'Advisory'));
+  check('top three is ordered by score', tt.every((t, i) => i === 0 || tt[i - 1].score >= t.score));
+  // one shared cause on every page must not beat a Critical problem just because it has more elements
+  const fake = (key, severity, share, method = 'rule') => ({ key, severity, pageShare: share, method, scope: 'page', pages: new Set(['a']), title: key });
+  const order = topThree([fake('custom:x', 'High', 1, 'heuristic'), fake('axe:image-alt', 'Critical', 0.5), fake('axe:region', 'Medium', 1)]);
+  check('a Critical problem on half the pages outranks a heuristic High and a minor site-wide one', order[0].key === 'axe:image-alt', order.map((o) => o.key + ':' + o.score).join(', '));
+  check('unknown rules still get a title and a safe fix', plainFor('axe:made-up', 'Made up').title === 'Made up' && plainFor('axe:made-up').known === false);
+  const words = Object.values(PLAIN).flatMap((p) => [p.title, p.what, p.fix, ...Object.values(p.cms || {})]).join(' ');
+  check('plain-English text has no em dashes and never claims accessibility', !words.includes('—') && !/\b(is|are) (now )?(accessible|compliant|conformant)\b/i.test(words));
+  // every rule id seen in the real audits has plain wording (skipped if that folder is absent)
+  try {
+    const real = JSON.parse(await fs.readFile(path.join(here, '..', 'dlc-audit-3', 'results.json'), 'utf8'));
+    const keys = [...real.issues, ...real.thirdPartyIssues].map((i) => i.key);
+    const missing = keys.filter((k) => !PLAIN[k]);
+    check('every rule id in the real-site audit has plain wording', missing.length === 0, missing.join(', '));
+  } catch { /* audit folder not present */ }
+  // compare runs
+  const same = compareRuns(results, results);
+  check('comparing a run with itself finds nothing fixed or new', same.fixed === 0 && same.new === 0 && same.remaining > 0);
+  const edited = JSON.parse(JSON.stringify(results));
+  const target0 = edited.pages.find((p) => p.custom.some((f) => f.id === 'generic-link-text'));
+  target0.custom = target0.custom.filter((f) => f.id !== 'generic-link-text');
+  edited.pages[0].custom.push({ id: 'brand-new', count: 1, elements: [] });
+  edited.pages.pop();
+  const cmp = compareRuns(results, edited);
+  check('compare: a removed finding is "fixed", an added one is "new", a dropped page is not counted as fixed',
+    cmp.fixed === 1 && cmp.new === 1 && cmp.pagesOnlyBefore === 1 && cmp.pagesCompared === results.pages.length - 1, JSON.stringify(cmp));
+}
 
 // results v2
 check('results declare schema 2', results.schema === 2);
