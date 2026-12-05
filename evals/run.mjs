@@ -238,7 +238,11 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
   check('reading: stats count headings, landmarks, links, buttons, fields and unnamed things', !!g && JSON.stringify(g.reading.stats) === JSON.stringify(expected.readingGolden.stats));
   check('reading: the screen reader lists are filled in', !!g && g.reading.headings[0].text === 'Contact us' && g.reading.landmarks.length === 4 && g.reading.links.length === 2 && g.reading.fields.length === 3);
   check('reading: every scanned page has a transcript and a timing', results.pages.every((p) => p.reading && p.reading.lines.length > 0 && typeof p.timing.reading === 'number'));
-  check('reading: capturing the tree is cheap (under 500 ms a page on this machine)', results.pages.every((p) => p.timing.reading < 500), results.pages.map((p) => p.timing.reading).join(','));
+  {
+    // the first page pays a one-off start-up cost (over a second on a cold Windows machine), so judge the typical page
+    const ms = results.pages.map((p) => p.timing.reading).sort((a, b) => a - b);
+    check('reading: capturing the tree is cheap (median under 100 ms, no page over 3 seconds)', ms[Math.floor(ms.length / 2)] < 100 && ms[ms.length - 1] < 3000, ms.join(','));
+  }
   check('reading: transcripts never contain DOM ids or other internals', !JSON.stringify(results.pages.map((p) => p.reading)).includes('backend'));
   // pure function, synthetic trees
   const N = (nodeId, role, name, extra = {}) => ({ nodeId: String(nodeId), role: { value: role }, name: { value: name }, ignored: false, childIds: [], ...extra });
@@ -309,10 +313,10 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
       const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
       const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
       const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height; const x = c.getContext('2d'); x.drawImage(bmp, 0, 0);
-      const d = x.getImageData(0, 0, c.width, c.height).data; let chroma = 0;
-      for (let i = 0; i < d.length; i += 4) chroma = Math.max(chroma, Math.abs(d[i] - d[i + 1]), Math.abs(d[i + 1] - d[i + 2]), Math.abs(d[i] - d[i + 2]));
+      const d = x.getImageData(0, 0, c.width, c.height).data; let chroma = 0; let coloured = 0;
+      for (let i = 0; i < d.length; i += 4) { const k = Math.max(Math.abs(d[i] - d[i + 1]), Math.abs(d[i + 1] - d[i + 2]), Math.abs(d[i] - d[i + 2])); chroma = Math.max(chroma, k); if (k > 60) coloured++; }
       const at = (px, py) => { const o = (py * c.width + px) * 4; return [d[o], d[o + 1], d[o + 2]]; };
-      return { w: bmp.width, h: bmp.height, chroma, red: at(120, 70), green: at(340, 70), blue: at(560, 70), bg: at(Math.min(900, c.width - 5), Math.min(400, c.height - 5)) };
+      return { w: bmp.width, h: bmp.height, chroma, coloured: coloured / (d.length / 4), red: at(120, 70), green: at(340, 70), blue: at(560, 70), bg: at(Math.min(900, c.width - 5), Math.min(400, c.height - 5)) };
     }, b64);
   };
   const L = {};
@@ -320,7 +324,7 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
   check('sight: the pictures are the sizes they claim (1280, 640 and 320 wide)', L.normal.w === 1280 && L.zoom200.w === 640 && L.reflow320.w === 320, `${L.normal.w},${L.zoom200.w},${L.reflow320.w}`);
   check('sight: the normal view really has colour', L.normal.chroma > 150 && L.normal.red[0] > 150 && L.normal.green[1] > 120 && L.normal.blue[2] > 150, JSON.stringify(L.normal));
   check('sight: greyscale really is grey', L.greyscale.chroma < 12, `chroma ${L.greyscale.chroma}`);
-  check('sight: forced colours replaces the colours (the coloured blocks are gone)', L['forced-colors'].chroma < 40 && L['forced-colors'].red.every((v) => v > 240), JSON.stringify(L['forced-colors']));
+  check('sight: forced colours replaces the colours (the coloured blocks are gone; text edge fringing does not count)', L['forced-colors'].coloured < 0.005 && L.normal.coloured > 0.03 && L['forced-colors'].red.every((v) => v > 240), JSON.stringify(L['forced-colors']));
   check('sight: dark mode really is dark', L.dark.bg.every((v) => v < 60) && L.normal.bg.every((v) => v > 240), `${L.dark.bg} vs ${L.normal.bg}`);
   const rg = (c) => c[0] - c[1];
   check('sight: red-green simulation pulls red and green together', Math.abs(rg(L['red-green'].red) - rg(L['red-green'].green)) < 0.25 * Math.abs(rg(L.normal.red) - rg(L.normal.green)), `${Math.abs(rg(L['red-green'].red) - rg(L['red-green'].green))} vs ${Math.abs(rg(L.normal.red) - rg(L.normal.green))}`);
