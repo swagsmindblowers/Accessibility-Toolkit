@@ -6,7 +6,7 @@ export const MAX_EVIDENCE = 5;
 
 // Containers whose contents come from someone else's code (maps, embedded players, social widgets).
 export const THIRD_PARTY_SELECTOR =
-  '.gm-style, .gmnoprint, iframe, embed, object, .twitter-tweet, .twitter-timeline, .fb-page, .fb-post, .fb_iframe_widget, [id^="google_ads"]';
+  '.gm-style, .gmnoprint, iframe, embed, object, .twitter-tweet, .twitter-timeline, .fb-page, .fb-post, .fb_iframe_widget, [id^="google_ads"], .g-recaptcha, .grecaptcha-badge';
 
 function makeHelpers(site, thirdPartySelector, maxSnippet) {
   const esc = (s) => (window.CSS && CSS.escape ? CSS.escape(s) : String(s).replace(/[^a-zA-Z0-9_-]/g, '\\$&'));

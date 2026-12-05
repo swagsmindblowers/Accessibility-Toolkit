@@ -28,7 +28,9 @@
       "/focus.html",
       "/docs/guide.html",
       "/frame.html",
-      "/trap.html"
+      "/trap.html",
+      "/list.html",
+      "/recaptcha.html"
     ],
     "mustScanOnce": [
       "/search.html"
@@ -67,7 +69,8 @@
     "minWords": 300,
     "unscoredPages": [
       "/short.html",
-      "/about.html"
+      "/about.html",
+      "/list.html"
     ]
   },
   "focus": {

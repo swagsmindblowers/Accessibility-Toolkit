@@ -164,6 +164,13 @@ const claims = report.split('\n')
 check('report never says the site is accessible or compliant', !/\b(is|are) (fully |now )?(accessible|compliant|conformant|wcag)/i.test(claims));
 check('report has no em dashes', !report.includes('\u2014'));
 
+// recaptcha is a third-party widget: its width is not blamed on the site
+const rc = results.pages.find((p) => pathOf(p.url) === '/recaptcha.html');
+check('reCAPTCHA overflow is filed as third-party, not as the site\'s own reflow problem',
+  !!rc && !rc.custom.some((f) => f.id === 'reflow-320') && rc.thirdParty.some((f) => f.id === 'reflow-320'));
+const lst = results.pages.find((p) => pathOf(p.url) === '/list.html');
+check('list-style text is reported as not scored for a stated reason', !!lst && lst.meta.readability.reason === 'list-like');
+
 // results v2
 check('results declare schema 2', results.schema === 2);
 const allFindings = results.pages.flatMap((p) => [...p.custom, ...p.thirdParty, ...p.axe.violations]);

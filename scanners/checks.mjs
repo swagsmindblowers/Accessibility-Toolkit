@@ -4,6 +4,7 @@
 import { inPageArgs, MAX_EVIDENCE } from './evidence.mjs';
 
 export const MIN_WORDS = 300;
+const MAX_WORDS_PER_SENTENCE = 35;
 
 function syllables(word) {
   let w = word.toLowerCase().replace(/[^a-z]/g, '');
@@ -18,9 +19,13 @@ function syllables(word) {
 export function readability(text) {
   const words = text.match(/[A-Za-z']+/g) || [];
   const sentences = text.split(/[.!?]+\s/).filter((s) => s.trim().split(/\s+/).length > 2);
-  if (words.length < MIN_WORDS || sentences.length < 3) return { words: words.length, scored: false };
-  const syl = words.reduce((n, w) => n + syllables(w), 0);
+  if (words.length < MIN_WORDS) return { words: words.length, scored: false };
+  if (sentences.length < 3) return { words: words.length, scored: false, reason: 'list-like' };
   const wps = words.length / sentences.length;
+  // Lists of names, addresses or bullet points have few full stops, so the "sentences" look enormously long and the
+  // grade is meaningless. Real prose averages well under 35 words a sentence.
+  if (wps > MAX_WORDS_PER_SENTENCE) return { words: words.length, scored: false, reason: 'list-like' };
+  const syl = words.reduce((n, w) => n + syllables(w), 0);
   const spw = syl / words.length;
   return {
     words: words.length,
@@ -349,7 +354,17 @@ export async function runCustomChecks(page, { site } = {}) {
     }
   }
 
-  const ts = await textSpacingCheck(page, args);
+  // Carousels and other scripted widgets change between measurements, which made this check flicker between runs.
+  // Measure twice and keep only what both runs agree on.
+  const ts1 = await textSpacingCheck(page, args);
+  await page.waitForTimeout(600);
+  const ts2 = await textSpacingCheck(page, args);
+  const agree = (a, b) => {
+    const sel = new Set(b.items.map((i) => i.selector));
+    const items = a.items.filter((i) => sel.has(i.selector));
+    return { count: a.count > a.items.length ? Math.min(a.count, b.count) : items.length, items };
+  };
+  const ts = { first: agree(ts1.first, ts2.first), third: agree(ts1.third, ts2.third) };
   emit({ id: 'text-spacing-clipping', title: 'Text clipped when WCAG text spacing is applied',
     severity: 'Medium', personas: ['low-vision', 'cognitive'], wcag: ['1.4.12'] }, ts,
   (s) => `${s.count} container(s) cut off text once spacing was increased, e.g. ${shortList(s.items, (i) => i.selector + ' (' + i.note + ')')}`);

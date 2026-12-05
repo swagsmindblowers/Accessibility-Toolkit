@@ -72,7 +72,8 @@ const oneLine = (t, n) => String(t).replace(/\s+/g, ' ').trim().slice(0, n);
 function readingCell(m) {
   const r = m && m.readability;
   if (!r) return 'n/a';
-  return r.scored ? `grade ${r.grade}, ease ${r.ease} (${r.words} words)` : `not scored (${r.words} words, needs 300)`;
+  if (r.scored) return `grade ${r.grade}, ease ${r.ease} (${r.words} words)`;
+  return r.reason === 'list-like' ? `not scored (${r.words} words, but mostly a list)` : `not scored (${r.words} words, needs 300)`;
 }
 
 export function renderReport({ target, started, pages, issues, thirdPartyIssues = [], crawl = {} }) {
