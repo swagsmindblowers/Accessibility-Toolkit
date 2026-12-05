@@ -162,7 +162,9 @@ check('back goes to the results', (await visibleScreen()) === 'screen-results');
 
 // ---------- a second run of the same site is compared with the first ----------
 await win.click('#again');
-check('earlier checks are listed on the home screen', (await win.locator('#runs li').count()) === 1);
+await win.waitForFunction(() => !document.getElementById('screen-home').hidden);   // the app loads the list, then shows the screen
+const listed = await win.locator('#runs li').count();
+check('earlier checks are listed on the home screen', listed === 1, `${listed} listed`);
 await win.waitForTimeout(1100);                       // folder names have a one-minute clock: make sure the names differ
 await win.fill('#address', ADDRESS);
 await win.check('#size-quick');
@@ -176,6 +178,7 @@ check('the second run says what changed since the first', /Since your last check
 
 // ---------- stopping ----------
 await win.click('#again');
+await win.waitForFunction(() => !document.getElementById('screen-home').hidden);
 await win.waitForTimeout(61000 - (Date.now() % 60000) + 500);
 await win.fill('#address', ADDRESS);
 await win.check('#size-quick');
