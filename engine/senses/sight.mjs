@@ -326,3 +326,59 @@ export async function contrastOverImages(page, { site, targets, max = 30 }) {
     (s) => `${s.count} piece${s.count === 1 ? '' : 's'} of text. The background behind the text was measured from the pixels. This is an estimate, because pictures and gradients can change.`);
   return { findings, thirdParty, meta };
 }
+
+// ---- text inside pictures (sampled pages) ----
+import { readableTokens, altCoverage, significant, wordish } from './ocr.mjs';
+
+function inPageImages(a) {
+  const H = new Function('return (' + a.src + ')')()(a.site, a.tp, a.maxSnippet);
+  const out = [];
+  for (const img of document.querySelectorAll('img')) {
+    const r = img.getBoundingClientRect(); const c = getComputedStyle(img);
+    if (r.width < 100 || r.height < 40 || c.visibility === 'hidden' || c.display === 'none' || c.opacity === '0') continue;
+    if (img.closest('[aria-hidden="true"]')) continue;
+    out.push({ selector: H.cssPath(img), html: H.snippet(img), alt: img.getAttribute('alt'), src: img.currentSrc || img.src, w: Math.round(r.width), h: Math.round(r.height), thirdParty: H.isThirdParty(img) });
+    if (out.length >= 30) break;
+  }
+  return out;
+}
+
+const say = (t, n = 70) => (t.length > n ? t.slice(0, n).trim() + '...' : t);
+
+// ocr is what createOcr() returned: { recognise, budget: {left}, cache }. Each distinct picture is read once per run.
+export async function ocrImages(page, { site, ocr, maxPerPage = 10 }) {
+  const { findings, thirdParty, emit } = makeEmitter(page.url());
+  const meta = { read: 0, cached: 0, skipped: 0 };
+  const notInAlt = []; const ofText = [];
+  const candidates = await page.evaluate(inPageImages, inPageArgs(site));
+  let fresh = 0;
+  for (const c of candidates) {
+    if (c.thirdParty) { meta.skipped++; continue; }
+    const key = `${c.src}|${c.w}x${c.h}`;
+    let res = ocr.cache.get(key);
+    if (res) meta.cached++;
+    else {
+      if (fresh >= maxPerPage || ocr.budget.left <= 0) { meta.skipped++; continue; }
+      try {
+        const png = await page.locator(c.selector).first().screenshot({ type: 'png', animations: 'disabled', timeout: 5000 });
+        res = await ocr.recognise(png);
+      } catch { meta.skipped++; continue; }
+      ocr.cache.set(key, res); ocr.budget.left--; fresh++; meta.read++;
+    }
+    const tokens = readableTokens(res.words);
+    const saying = say(res.text.replace(/\s+/g, ' '));
+    const altText = c.alt === null ? null : c.alt.trim();
+    if (significant(tokens) >= 3 && altCoverage(tokens, altText || '') < 0.5) {
+      notInAlt.push({ selector: c.selector, html: c.html, note: `the picture seems to say "${saying}", but ${altText === null ? 'it has no alt text' : altText === '' ? 'its alt text is empty, which marks it as decoration' : `its alt text is "${say(altText, 50)}"`}` });
+    }
+    if (wordish(tokens) >= 5) ofText.push({ selector: c.selector, html: c.html, note: `about ${wordish(tokens)} words inside the picture: "${saying}"` });
+  }
+  const mk = (list) => ({ count: list.length, items: list.slice(0, 5) });
+  emit({ id: 'text-in-image-not-in-alt', title: 'Words in a picture that its description leaves out', severity: 'High', personas: ['blind', 'low-vision', 'cognitive'], wcag: ['1.1.1', '1.4.5'] },
+    { first: mk(notInAlt), third: mk([]) },
+    (s) => `${s.count} picture${s.count === 1 ? '' : 's'} with words in them that a screen reader user would never hear. Found by reading the picture, which is an estimate.`);
+  emit({ id: 'images-of-text', title: 'Pictures of text', severity: 'Advisory', personas: ['low-vision', 'cognitive', 'blind'], wcag: ['1.4.5'], advisory: true },
+    { first: mk(ofText), third: mk([]) },
+    (s) => `${s.count} picture${s.count === 1 ? '' : 's'} that contain several words. Real text can be resized, recoloured and read aloud, a picture of text cannot. Logos are fine.`);
+  return { findings, thirdParty, meta };
+}

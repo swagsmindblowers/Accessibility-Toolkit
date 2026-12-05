@@ -9,6 +9,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { ocrImages } from '../engine/senses/sight.mjs';
+import { readableTokens, altCoverage, significant, wordish, createOcr, preflight } from '../engine/senses/ocr.mjs';
 import { rebuildReport } from '../engine/output.mjs';
 import { buildTranscript, joinText, MAX_LINES } from '../engine/senses/reading.mjs';
 import { runAudit } from '../engine/index.mjs';
@@ -25,7 +27,7 @@ import { classifyLink, pageKey, parseRobots, parseSitemap, parseUrlList, roundRo
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'broken-site');
-const TYPES = { '.xml': 'application/xml', '.html': 'text/html' };
+const TYPES = { '.xml': 'application/xml', '.html': 'text/html', '.png': 'image/png' };
 let port = 0;
 // "localhost" and "www.localhost" are the same machine but different origins: a stand-in for a site that uses both
 const ORIGIN = () => `http://localhost:${port}`;
@@ -33,9 +35,11 @@ const WWW_ORIGIN = () => `http://www.localhost:${port}`;
 const server = http.createServer(async (req, res) => {
   const p = req.url === '/' ? '/index.html' : req.url.split('?')[0];
   try {
-    let body = (await fs.readFile(path.join(root, p))).toString();
-    body = body.replaceAll('__WWW_ORIGIN__', WWW_ORIGIN()).replaceAll('__ORIGIN__', ORIGIN());
-    res.writeHead(200, { 'content-type': TYPES[path.extname(p)] || 'text/html' });
+    const type = TYPES[path.extname(p)] || 'text/html';
+    let body = await fs.readFile(path.join(root, p));
+    // only text files are templated; pictures must go out as the exact bytes they are
+    if (type !== 'image/png') body = body.toString().replaceAll('__WWW_ORIGIN__', WWW_ORIGIN()).replaceAll('__ORIGIN__', ORIGIN());
+    res.writeHead(200, { 'content-type': type });
     res.end(body);
   } catch { res.writeHead(404); res.end('nope'); }
 });
@@ -54,13 +58,13 @@ const outList = path.join(here, '..', 'out-eval-urls');
 const outSight = path.join(here, '..', 'out-eval-sight');
 const sightList = path.join(here, '..', 'out-eval-sight.txt');
 const listFile = path.join(here, '..', 'out-eval-urls.txt');
-await fs.writeFile(sightList, ['colours', 'contrast-image', 'target', 'reading-golden', 'short'].map((n) => `${ORIGIN()}/${n}.html`).join('\n') + '\n');
+await fs.writeFile(sightList, ['colours', 'contrast-image', 'target', 'ocr', 'reading-golden', 'short'].map((n) => `${ORIGIN()}/${n}.html`).join('\n') + '\n');
 await fs.writeFile(listFile, `# explicit list\n${ORIGIN()}/short.html\n\n${ORIGIN()}/search.html?q=a\n${ORIGIN()}/search.html?q=b\n`);
 
 let code = await run([ORIGIN() + '/', '--sitemap', '--max-pages', '45', '--screenshots'], outCrawl);
 if (code === 0) code = await run([ORIGIN() + '/', '--keep-query', '--max-pages', '45', '--concurrency', '3'], outKeep);
 if (code === 0) code = await run(['--urls', listFile], outList);
-if (code === 0) code = await run(['--urls', sightList, '--screenshots', '--sight', '4'], outSight);
+if (code === 0) code = await run(['--urls', sightList, '--screenshots', '--sight', '5'], outSight);
 if (code === 0) code = await run([ORIGIN() + '/', '--max-pages', '2'], outOrder);
 server.close();
 if (code !== 0) process.exit(code);
@@ -81,7 +85,7 @@ console.log(`\nEval: found ${planted.length - missed} of ${planted.length} known
 
 // ---- 2. New behaviour ----
 let fails = 0, total = 0;
-const check = (name, ok, extra = '') => { total++; if (!ok) { fails++; console.log(`FAIL ${name}${extra ? ': ' + extra : ''}`); } };
+const check = (name, ok, extra = '') => { total++; if (!ok) { fails++; console.log(`FAIL ${name}${extra ? ': ' + extra : ''}`); } else if (process.env.EVAL_VERBOSE === '1') console.log(`ok   ${name}`); };
 const pathOf = (u) => new URL(u).pathname;
 const pagePaths = results.pages.map((p) => pathOf(p.url));
 
@@ -285,14 +289,14 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
 {
   const sr = await readJson(outSight);
   const sampled = sr.pages.filter((p) => p.sight);
-  check('sight: exactly the first 4 of 5 pages were photographed', sr.pages.length === 5 && sampled.length === 4 && !sr.pages[4].sight, sr.pages.map((p) => !!p.sight).join(','));
+  check('sight: exactly the first 5 of 6 pages were photographed', sr.pages.length === 6 && sampled.length === 5 && !sr.pages[5].sight, sr.pages.map((p) => !!p.sight).join(','));
   check('sight: each photographed page has all 8 modes', sampled.every((p) => p.sight.modes.length === 8 && ['normal', 'zoom200', 'reflow320', 'forced-colors', 'dark', 'greyscale', 'red-green', 'blue-yellow'].every((m) => p.sight.modes.some((x) => x.mode === m))));
   const files = sampled.flatMap((p) => p.sight.modes.map((m) => path.join(outSight, m.file)));
   const sizes = await Promise.all(files.map((f) => fs.stat(f).then((s) => s.size, () => -1)));
   check('sight: every picture exists and is small (under 150 KB)', sizes.every((n) => n > 1000 && n < 150 * 1024), sizes.join(','));
   check('sight: no picture bytes leak into results.json', !JSON.stringify(sr).includes('"bytes"') && !JSON.stringify(sr).includes('_renders'));
   check('sight: the heavy pass is timed and stays under 6 seconds a page', sampled.every((p) => typeof p.timing.sight === 'number' && p.timing.sight < 6000), sampled.map((p) => p.timing.sight).join(','));
-  check('sight: pages that were not photographed carry no sight timing', !sr.pages[4].timing.sight);
+  check('sight: pages that were not photographed carry no sight timing', !sr.pages[5].timing.sight);
   check('sight: off by default (the main crawl photographed nothing)', results.pages.every((p) => !p.sight));
 
   // decode the pictures and look at the pixels
@@ -338,7 +342,7 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
     /How your site looks and sounds to different people/.test(rep) && /What a screen reader would announce/.test(rep) && /How the page looks to different people/.test(rep));
   check('report: says the transcript and pictures are approximations, not real assistive technology', /approximations/.test(rep) && /simulations/.test(rep) && /Real screen readers/.test(rep));
   check('report: shows the (no name) button from the known page in the transcript', /button, \(no name\)/.test(rep));
-  check('report: every picture has alt text that names the mode', (rep.match(/<figure>/g) || []).length === 32 && /alt="The top of the page titled Colours, in shades of grey/.test(rep) && !/<img(?![^>]*alt=)/.test(rep));
+  check('report: every picture has alt text that names the mode', (rep.match(/<figure>/g) || []).length === 40 && /alt="The top of the page titled Colours, in shades of grey/.test(rep) && !/<img(?![^>]*alt=)/.test(rep));
   check('report: no em dashes and no accessibility claims', !rep.includes('\u2014') && !/\b(is|are) (fully |now )?(accessible|compliant|conformant)\b/i.test(rep.replace(/does not show that the site is accessible or that it meets any standard/g, '').replace(/Whether PDFs and other documents are accessible/g, '')));
   await dp.goto(pathToFileURL(path.join(outSight, 'report.html')).href);
   const axs = await new AxeBuilder({ page: dp }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();
@@ -402,6 +406,76 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
   check('new sight checks are heuristics with plain wording',
     ['contrast-over-image', 'poor-alt-text', 'input-boundary-contrast', 'target-size-small'].every((k) => methodFor('custom', k, false) === 'heuristic' && PLAIN['custom:' + k] && PLAIN['custom:' + k].fix));
   check('sight checks add no more than 0.5 seconds to an ordinary page', results.pages.every((p) => p.timing.sightChecks < 500), results.pages.map((p) => p.timing.sightChecks).join(','));
+}
+
+// text inside pictures (OCR)
+{
+  const sr = await readJson(outSight);
+  const on = (id) => { const p = sr.pages.find((x) => pathOf(x.url) === '/ocr.html'); return p ? p.custom.filter((f) => f.id === id) : []; };
+  const sels = (fs_) => fs_.flatMap((f) => f.elements.map((e) => e.selector));
+  const miss = on('text-in-image-not-in-alt');
+  check('ocr: flags words in a picture that the alt text leaves out (alt "banner", alt empty, alt "logo" on a name logo)', ['#bad', '#decor', '#logo-bad'].every((s) => sels(miss).includes(s)) && miss[0].count === 3, `${sels(miss)} count ${miss[0] && miss[0].count}`);
+  check('ocr: leaves alone a picture whose alt text carries the words, a picture with no text, and a logo named by its alt', !['#good', '#photo', '#logo'].some((s) => sels(miss).includes(s)), sels(miss).join(','));
+  const notes = miss.flatMap((f) => f.elements.map((e) => e.note)).join(' | ');
+  check('ocr: says what the picture seems to say and what the alt text is', /Opening hours 9 to 5 Monday to Friday/.test(notes) && /alt text is "banner"/.test(notes) && /empty/.test(notes), notes);
+  const ofText = on('images-of-text');
+  check('ocr: pictures with several words are an advisory (a person decides), and a short logo is not', ofText.length === 1 && ofText[0].advisory === true && ofText[0].count === 3 && !sels(ofText).includes('#logo'), `${sels(ofText)} ${ofText[0] && ofText[0].count}`);
+  check('ocr: only runs on photographed pages', !results.pages.some((p) => p.custom.some((f) => ['text-in-image-not-in-alt', 'images-of-text'].includes(f.id))));
+  check('ocr: the same picture is read once (6 pictures on the page, 3 different ones read)', sr.crawl.senses.ocr === 'on' && sr.crawl.senses.picturesRead === 3, JSON.stringify(sr.crawl.senses));
+  check('ocr: the run records that picture reading was off when sight was off', results.crawl.senses.ocr === 'off' && results.crawl.senses.sight === 0);
+  const op = sr.pages.find((x) => pathOf(x.url) === '/ocr.html');
+  check('ocr: the page record says what was read, and it was timed', op.meta.ocr.read === 3 && op.meta.ocr.cached === 3 && typeof op.timing.ocr === 'number' && op.timing.ocr < 20000, JSON.stringify(op.meta.ocr) + ' ' + op.timing.ocr);
+  let stray = false; try { await fs.access(path.join(process.cwd(), 'eng.traineddata')); stray = true; } catch { /* good: nothing was written */ }
+  check('ocr: no language file is left in the folder the program was started from', !stray);
+  // pure helpers
+  const W = (t, c = 96) => ({ text: t, confidence: c });
+  check('ocr: low-confidence junk, symbols and tokens with no letters are dropped', JSON.stringify(readableTokens([W('Opening'), W('®', 23), W('xq', 40), W('9'), W('hours')])) === JSON.stringify(['opening', 'hours']));
+  check('ocr: alt text coverage is the share of longer picture words the alt text contains',
+    altCoverage(['opening', 'hours', 'monday', 'friday'], 'banner') === 0 && altCoverage(['opening', 'hours', 'monday', 'friday'], 'Opening hours: 9 to 5, Monday to Friday') === 1
+    && altCoverage(['opening', 'hours', 'monday', 'friday'], 'Opening hours') === 0.5 && altCoverage(['to', '5'], '') === 1);
+  check('ocr: the thresholds count words of 3 or more letters (significant) and 2 or more (wordish)', significant(['to', 'law', 'centre']) === 2 && wordish(['9', 'to', 'law']) === 2);
+  // a broken or incomplete install must become a plain "not available", never a crash or a hang
+  const empty = await fs.mkdtemp(path.join(os.tmpdir(), 'a11y-nocore-'));
+  let failedFast = ''; const tf = Date.now();
+  try { await createOcr({ coreDir: empty }); } catch (e) { failedFast = e.message; }
+  check('ocr: with core files missing, start-up fails at once with a clear reason (no crash, no hang)', /files are missing: tesseract-core/.test(failedFast) && Date.now() - tf < 2000, failedFast);
+  check('ocr: with every file present the check passes', (() => { try { preflight(); return true; } catch { return false; } })());
+  await fs.rm(empty, { recursive: true, force: true });
+  // the engine carries on, and says so, when picture reading cannot start
+  {
+    const server2 = http.createServer(server.listeners('request')[0]);       // the eval server above is closed by now: same handler, new port
+    await new Promise((res) => server2.listen(0, res));
+    const base2 = `http://localhost:${server2.address().port}`;
+    const res = await runAudit({ urls: [`${base2}/ocr.html`], delay: 0, senses: { reading: true, sight: 1 }, _ocrCoreDir: path.join(os.tmpdir(), 'a11y-no-such-dir') }, () => {});
+    check('ocr: the engine finishes the audit and records that picture reading was unavailable', res.pages.length === 1 && res.crawl.senses.ocr === 'unavailable', JSON.stringify(res.crawl.senses));
+    check('ocr: the other senses still ran on that page', res.pages[0].reading.lines.length > 0 && !!res.pages[0]._renders && res.pages[0]._renders.length === 8);
+    server2.close();
+  }
+  // the budget: at most 2 pictures per page and 3 per run, and an already-read picture costs nothing
+  let bz2;
+  for (const a of [{ channel: 'chrome' }, {}]) { try { bz2 = await chromium.launch({ args: ['--no-sandbox'], ...a }); break; } catch { /* try next */ } }
+  const bp = await (await bz2.newContext()).newPage();
+  const svg = (n) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="80"><rect width="300" height="80" fill="#${n}${n}${n}"/></svg>`)}`;
+  await bp.setContent(`<html lang="en"><body>${[1, 2, 3, 4].map((n) => `<p><img id="i${n}" src="${svg(String(n))}" width="300" height="80" alt="x"></p>`).join('')}<p><img id="again" src="${svg('1')}" width="300" height="80" alt="x"></p></body></html>`);
+  let calls = 0;
+  const fake = { recognise: async () => { calls++; return { text: 'Some words that appear here today', words: ['Some', 'words', 'that', 'appear', 'here', 'today'].map((t) => ({ text: t, confidence: 90 })) }; }, budget: { left: 3 }, cache: new Map() };
+  const a = await ocrImages(bp, { site: 'x', ocr: fake, maxPerPage: 2 });
+  check('ocr budget: no more than the per-page limit is read on one page', calls === 2 && a.meta.read === 2, `calls ${calls}`);
+  const b = await ocrImages(bp, { site: 'x', ocr: fake, maxPerPage: 5 });
+  check('ocr budget: the run limit and the cache are respected on the next page (1 left, repeats free)', fake.budget.left === 0 && calls === 3 && b.meta.cached >= 2, `calls ${calls} left ${fake.budget.left} cached ${b.meta.cached}`);
+  check('ocr budget: when the budget is spent nothing more is read', (await ocrImages(bp, { site: 'x', ocr: { ...fake, cache: new Map() }, maxPerPage: 5 })).meta.read === 0 && calls === 3);
+  await bz2.close();
+}
+
+// unreachable sites: an owner's first mistake is often a typo or a site that is down. The audit must finish, quickly, and say why.
+{
+  const dead = http.createServer(); await new Promise((res) => dead.listen(0, res)); const deadPort = dead.address().port; dead.close();
+  for (const [label, target, reason] of [['connection refused', `http://localhost:${deadPort}/`, /ERR_CONNECTION_REFUSED/], ['an address that does not exist', 'http://no-such-site-a11y-check.invalid/', /ERR_NAME_NOT_RESOLVED/]]) {
+    const t0 = Date.now();
+    const res = await runAudit({ target, delay: 0, maxPages: 3 }, () => {});
+    check(`unreachable: ${label} finishes in under 15 seconds (it used to hang for ever)`, Date.now() - t0 < 15000, `${Date.now() - t0} ms`);
+    check(`unreachable: ${label} gives no pages, one recorded failure and the reason`, res.pages.length === 0 && res.crawl.failures.length === 1 && reason.test(res.crawl.failures[0].error), JSON.stringify(res.crawl.failures));
+  }
 }
 
 // owner guide

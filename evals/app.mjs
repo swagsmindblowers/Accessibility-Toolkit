@@ -21,9 +21,10 @@ let port = 0;
 const server = http.createServer(async (req, res) => {
   const p = req.url === '/' ? '/index.html' : req.url.split('?')[0];
   try {
-    let body = (await fs.readFile(path.join(root, p))).toString()
-      .replaceAll('__WWW_ORIGIN__', `http://www.localhost:${port}`).replaceAll('__ORIGIN__', `http://localhost:${port}`);
-    res.writeHead(200, { 'content-type': p.endsWith('.xml') ? 'application/xml' : 'text/html' });
+    const png = p.endsWith('.png');
+    let body = await fs.readFile(path.join(root, p));
+    if (!png) body = body.toString().replaceAll('__WWW_ORIGIN__', `http://www.localhost:${port}`).replaceAll('__ORIGIN__', `http://localhost:${port}`);
+    res.writeHead(200, { 'content-type': png ? 'image/png' : p.endsWith('.xml') ? 'application/xml' : 'text/html' });
     res.end(body);
   } catch { res.writeHead(404); res.end('nope'); }
 });
@@ -56,6 +57,26 @@ async function axeCheck(label) {
   check(`${label}: no axe violations`, v.length === 0, v.join(', '));
 }
 const noSideways = async (label) => check(`${label}: no sideways scrolling`, await win.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2));
+
+// ---------- picture text reading (OCR) works inside the app, packaged or not ----------
+// Runs in the app's own process, so it proves the OCR files are found where the app really keeps them.
+const hoursPng = path.join(root, 'hours.png');
+let ocrText = '';
+try {
+  ocrText = await app.evaluate(async ({ app: a }, png) => {
+    // The app's main file is an ES module, so `require` is not in scope here. Node can still make one.
+    const bi = process.getBuiltinModule;
+    const path = bi('node:path'); const fs = bi('node:fs/promises');
+    const req = bi('node:module').createRequire(path.join(a.getAppPath(), 'package.json'));
+    // from source the app path is the app/ folder; packaged, it is the archive root
+    const fsSync = bi('node:fs');
+    const root0 = fsSync.existsSync(path.join(a.getAppPath(), 'engine')) ? a.getAppPath() : path.join(a.getAppPath(), '..');
+    const m = req(path.join(root0, 'engine', 'senses', 'ocr.mjs'));
+    const ocr = await m.createOcr();
+    try { return (await ocr.recognise(await fs.readFile(png))).text; } finally { await ocr.terminate(); }
+  }, hoursPng);
+} catch (e) { ocrText = 'ERROR ' + e.message; }
+check('picture text reading works inside the app', /Opening hours 9 to 5 Monday to Friday/.test(ocrText), ocrText.slice(0, 200));
 
 // ---------- the page is locked down ----------
 check('the page has no access to Node', (await win.evaluate(() => [typeof require, typeof process, typeof module].join())) === 'undefined,undefined,undefined');

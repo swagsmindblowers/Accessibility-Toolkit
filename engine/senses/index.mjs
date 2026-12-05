@@ -1,12 +1,12 @@
 // Runs the senses for one page and returns what to add to that page's record.
 // Each sense is timed, so the app's time estimates come from measurements and not guesses.
 import { captureReading, readingChecks } from './reading.mjs';
-import { renderModes, cheapSightChecks, targetSizeCheck, contrastOverImages, contrastTargetsFrom } from './sight.mjs';
+import { renderModes, cheapSightChecks, targetSizeCheck, contrastOverImages, contrastTargetsFrom, ocrImages } from './sight.mjs';
 
 // config.senses = { reading: true, sight: N }  (sight is how many pages get the heavier visual pass; added next)
-export async function runSenses(page, { config = {}, site, sight = false, axeIncomplete = [] } = {}) {
+export async function runSenses(page, { config = {}, site, sight = false, axeIncomplete = [], ocr = null } = {}) {
   const senses = config.senses || {};
-  const out = { reading: null, renders: null, findings: [], thirdParty: [], timing: {}, contrast: null };
+  const out = { reading: null, renders: null, findings: [], thirdParty: [], timing: {}, contrast: null, ocr: null };
   if (senses.reading !== false) {
     const t = Date.now();
     try {
@@ -41,6 +41,11 @@ export async function runSenses(page, { config = {}, site, sight = false, axeInc
       }
     } catch { /* ignore */ }
     try { const c = await targetSizeCheck(page, { site }); out.findings.push(...c.findings); out.thirdParty.push(...c.thirdParty); } catch { /* ignore */ }
+    if (ocr) {
+      const t = Date.now();
+      try { const c = await ocrImages(page, { site, ocr }); out.findings.push(...c.findings); out.thirdParty.push(...c.thirdParty); out.ocr = c.meta; } catch { /* ignore */ }
+      out.timing.ocr = Date.now() - t;
+    }
     try { out.renders = await renderModes(page); } catch (e) { out.renders = []; }
     out.timing.sight = Date.now() - t;
   }

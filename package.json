@@ -14,7 +14,9 @@
   },
   "dependencies": {
     "@axe-core/playwright": "^4.10.0",
-    "playwright-core": "^1.48.0"
+    "@tesseract.js-data/eng": "1.0.0",
+    "playwright-core": "^1.48.0",
+    "tesseract.js": "7.0.0"
   },
   "main": "app/main.mjs",
   "devDependencies": {
@@ -44,8 +46,7 @@
       "!**/*.md"
     ],
     "asarUnpack": [
-      "node_modules/playwright-core/**",
-      "node_modules/axe-core/**"
+      "node_modules/**"
     ],
     "win": {
       "target": [

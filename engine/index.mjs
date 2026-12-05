@@ -19,6 +19,7 @@ import { aggregate } from '../scanners/report.mjs';
 import { enrichPages, SCHEMA_VERSION } from './enrich.mjs';
 import { collectCmsSignals, cmsFromSignals } from './plain.mjs';
 import { runSenses } from './senses/index.mjs';
+import { createOcr } from './senses/ocr.mjs';
 import { inPageArgs } from '../scanners/evidence.mjs';
 import {
   classifyLink, pageKey, parentSections, parseRobots, parseSitemap, roundRobinBySection, sameSite, sectionOf, siteKey,
@@ -58,12 +59,19 @@ export async function runAudit(config, onEvent = () => {}) {
     err.code = 'NO_BROWSER';
     throw err;
   }
+  let ocrToClose = null;
   try {
   const context = await browser.newContext({
     viewport: { width: 1280, height: 800 },
     userAgent: 'Mozilla/5.0 (compatible; a11y-toolkit audit; +accessibility review)',
   });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    // Reading words inside pictures (offline OCR). Only used on photographed pages. If it cannot start, carry on without it.
+    let ocr = null;
+    let ocrState = 'off';
+    if ((config.senses?.sight ?? 0) > 0 && config.senses?.ocr !== false) {
+      try { ocr = await createOcr({ coreDir: config._ocrCoreDir }); ocrToClose = ocr; ocrState = 'on'; } catch (e) { ocrState = 'unavailable'; onEvent({ type: 'log', message: `  picture text reading is not available (${e.message})` }); }
+    }
   const log = (m) => onEvent({ type: 'log', message: m });
   const dbg = (m) => { if (debug) onEvent({ type: 'debug', message: m }); };
 
@@ -283,7 +291,7 @@ export async function runAudit(config, onEvent = () => {}) {
       // The first N pages scanned get the heavy visual pass. Pages are picked section by section, so they span the site.
       const sight = sightGiven < (config.senses?.sight ?? 0);
       if (sight) sightGiven++;
-      const sensed = await runSenses(page, { config, site, sight, axeIncomplete: axe.incomplete });
+      const sensed = await runSenses(page, { config, site, sight, axeIncomplete: axe.incomplete, ocr });
       // contrast the sight pass could measure is no longer "needs a person"
       if (sensed.contrast && sensed.contrast.decidedFirstParty) {
         const e = needsReview.find((n) => n.id === 'color-contrast');
@@ -300,7 +308,7 @@ export async function runAudit(config, onEvent = () => {}) {
         queryVariantsCollapsed: v ? [...v.variants] : [],
         axe: { violations, needsReview, needsReviewThirdParty, passes: axe.passes.length },
         custom: custom.findings, thirdParty,
-        meta: { ...custom.meta, cms: cmsFromSignals(await page.evaluate(collectCmsSignals)), ...(sensed.contrast ? { contrast: sensed.contrast } : {}) },
+        meta: { ...custom.meta, cms: cmsFromSignals(await page.evaluate(collectCmsSignals)), ...(sensed.contrast ? { contrast: sensed.contrast } : {}), ...(sensed.ocr ? { ocr: sensed.ocr } : {}) },
         reading: sensed.reading, timing: sensed.timing, _renders: sensed.renders,
       });
       onEvent({ type: 'page-done', index: pages.length, url: landed });
@@ -308,7 +316,9 @@ export async function runAudit(config, onEvent = () => {}) {
       failures.push({ url, error: e.message });
       onEvent({ type: 'page-failed', url, error: e.message });
     } finally {
-      await page.close();
+      // After a network failure (connection refused, DNS error) Chrome can take a very long time to close the tab.
+      // Never wait for it: the browser is closed at the end of the audit, which cleans up anything left behind.
+      await Promise.race([page.close().catch(() => {}), sleep(3000)]);
     }
     if (delay) await sleep(delay);
   };
@@ -351,6 +361,8 @@ export async function runAudit(config, onEvent = () => {}) {
     skipped: Object.fromEntries(Object.entries(skipped).map(([k, s]) => [k, s.size])),
     otherSites: Object.fromEntries(Object.entries(otherSites).map(([k, s]) => [k, s.size])),
     failures,
+    // which senses ran: reading always; sight on this many pages; picture text reading on, off, or unavailable on this machine
+    senses: { reading: config.senses?.reading !== false, sight: config.senses?.sight ?? 0, ocr: ocrState, picturesRead: ocr ? 40 - ocr.budget.left : 0 },
   };
 
   // the platform most pages point to (null if none could be recognised)
@@ -359,6 +371,7 @@ export async function runAudit(config, onEvent = () => {}) {
   const cms = Object.entries(cmsCounts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
   return { schema: SCHEMA_VERSION, cms, target, started, cancelled: !!(signal && signal.aborted), crawl, pages, issues, thirdPartyIssues };
   } finally {
+    if (ocrToClose) await ocrToClose.terminate().catch(() => {});
     await browser.close();
   }
 
