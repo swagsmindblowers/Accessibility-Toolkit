@@ -1,4 +1,5 @@
 import { SEVERITY_ORDER } from './triage.mjs';
+import { scopeFor } from '../engine/enrich.mjs';
 
 const rank = (s) => SEVERITY_ORDER.indexOf(s);
 
@@ -40,10 +41,31 @@ export function aggregate(pages) {
       f.count ?? 1, p.url, f.elements);
     }
   }
+  for (const m of [issues, third]) {
+    for (const i of m.values()) {
+      const f = pages.flatMap((p) => [...p.custom, ...(p.thirdParty || []), ...p.axe.violations]).find((x) => (x.source || (i.source)) === i.source && x.id === i.id);
+      i.method = f ? f.method : undefined;
+      i.confidence = f ? f.confidence : undefined;
+      i.scope = scopeFor(i.pages.size, pages.length);
+      i.pageShare = pages.length ? +(i.pages.size / pages.length).toFixed(2) : 0;
+    }
+  }
   const sort = (m) => [...m.values()].sort(
     (a, b) => rank(a.severity) - rank(b.severity) || b.pages.size - a.pages.size || b.nodes - a.nodes);
   return { issues: sort(issues), thirdPartyIssues: sort(third) };
 }
+
+const METHOD_TEXT = {
+  rule: 'a fixed test (high trust)',
+  heuristic: 'a measurement that can be wrong, so please confirm by eye (medium trust)',
+  ai: 'judged by an AI model, so please confirm (medium trust)',
+  'needs-person': 'only a person can decide this (low trust, advisory)',
+};
+const SCOPE_TEXT = {
+  'site-wide': 'on most pages, so it is probably ONE shared cause such as the header, footer or stylesheet. Fixing it once may clear it everywhere',
+  repeated: 'on several pages, probably one template or component',
+  page: 'on one or two pages',
+};
 
 const oneLine = (t, n) => String(t).replace(/\s+/g, ' ').trim().slice(0, n);
 
@@ -108,7 +130,8 @@ export function renderReport({ target, started, pages, issues, thirdPartyIssues 
     for (const i of group) {
       L.push(`**${i.title}** (${i.source === 'axe' ? 'axe rule `' + i.id + '`' : 'custom check `' + i.id + '`'})`);
       L.push(`- Affects: ${i.personas.join(', ')}. WCAG: ${i.wcag.length ? i.wcag.join(', ') : 'n/a'}.`);
-      L.push(`- Found on ${i.pages.size} page(s), ${i.nodes} element(s).${i.advisory ? ' Advisory: needs human judgement.' : ''}`);
+      L.push(`- Found on ${i.pages.size} page(s), ${i.nodes} element(s).${i.advisory ? ' Advisory: needs human judgement.' : ''}${i.scope ? ' Spread: ' + SCOPE_TEXT[i.scope] + '.' : ''}`);
+      if (i.method) L.push(`- How it was found: ${METHOD_TEXT[i.method]}.`);
       if (i.helpUrl) L.push(`- How to fix: ${i.helpUrl}`);
       if (i.evidence.length) { L.push('- Where:'); evidenceLines(i, i.nodes); }
       else if (i.example) L.push(`- Detail: ${oneLine(i.example, 300)}`);

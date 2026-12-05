@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runAudit } from '../engine/index.mjs';
+import { scopeFor, methodFor, confidenceFor } from '../engine/enrich.mjs';
 import { classifyLink, pageKey, parseRobots, parseSitemap, parseUrlList, roundRobinBySection, sectionOf, siteKey } from '../scanners/crawl.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -162,6 +163,19 @@ const claims = report.split('\n')
   .filter((l) => !l.startsWith('> This is an automated') && !l.startsWith('- Whether PDFs')).join('\n');
 check('report never says the site is accessible or compliant', !/\b(is|are) (fully |now )?(accessible|compliant|conformant|wcag)/i.test(claims));
 check('report has no em dashes', !report.includes('\u2014'));
+
+// results v2
+check('results declare schema 2', results.schema === 2);
+const allFindings = results.pages.flatMap((p) => [...p.custom, ...p.thirdParty, ...p.axe.violations]);
+check('every finding has method and confidence', allFindings.every((f) => f.method && f.confidence));
+check('every element has a fingerprint', allFindings.every((f) => (f.elements || []).every((e) => /^[0-9a-f]{12}$/.test(e.fingerprint))));
+check('every issue has a scope', results.issues.every((i) => ['site-wide', 'repeated', 'page'].includes(i.scope)));
+check('scope rules: most pages is site-wide, a few is repeated, one is page',
+  scopeFor(30, 30) === 'site-wide' && scopeFor(4, 30) === 'repeated' && scopeFor(1, 30) === 'page' && scopeFor(3, 3) === 'repeated');
+check('focus check is labelled a heuristic, axe a rule, advisory needs a person',
+  methodFor('custom', 'no-focus-indicator', false) === 'heuristic' && methodFor('axe', 'image-alt', false) === 'rule'
+  && methodFor('custom', 'pdf-links', true) === 'needs-person' && confidenceFor('needs-person') === 'low');
+check('report explains how each issue was found', /How it was found:/.test(report));
 
 // engine contract: the app and a hosted service rely on these
 {

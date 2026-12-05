@@ -14,6 +14,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { runCustomChecks } from '../scanners/checks.mjs';
 import { personasFor, severityFor, wcagFromTags } from '../scanners/triage.mjs';
 import { aggregate } from '../scanners/report.mjs';
+import { enrichPages, SCHEMA_VERSION } from './enrich.mjs';
 import { inPageArgs } from '../scanners/evidence.mjs';
 import {
   classifyLink, pageKey, parentSections, parseRobots, parseSitemap, roundRobinBySection, sameSite, sectionOf, siteKey,
@@ -283,7 +284,8 @@ export async function runAudit(config, onEvent = () => {}) {
     p.queryVariantsCollapsed = v ? [...v.variants] : [];
   }
   for (const p of pages) for (const v of p.axe.violations) v.title = v.help;
-  const { issues, thirdPartyIssues } = aggregate(pages);
+  enrichPages(pages);
+    const { issues, thirdPartyIssues } = aggregate(pages);
   const notScanned = queue.length;
   const crawl = {
     mode: explicitUrls ? 'url-list' : 'crawl',
@@ -296,7 +298,7 @@ export async function runAudit(config, onEvent = () => {}) {
     failures,
   };
 
-  return { target, started, cancelled: !!(signal && signal.aborted), crawl, pages, issues, thirdPartyIssues };
+  return { schema: SCHEMA_VERSION, target, started, cancelled: !!(signal && signal.aborted), crawl, pages, issues, thirdPartyIssues };
   } finally {
     await browser.close();
   }
