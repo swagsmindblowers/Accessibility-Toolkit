@@ -32,7 +32,8 @@
       "/list.html",
       "/recaptcha.html",
       "/wp.html",
-      "/donate.html"
+      "/donate.html",
+      "/reading-golden.html"
     ],
     "mustScanOnce": [
       "/search.html"
@@ -91,5 +92,41 @@
     "noTrapPages": [
       "/frame.html"
     ]
+  },
+  "readingGolden": {
+    "page": "/reading-golden.html",
+    "lines": [
+      "page, Contact",
+      "banner landmark",
+      "navigation landmark, Main menu",
+      "link, About",
+      "main landmark",
+      "heading level 1, Contact us",
+      "Call us today.",
+      "link, Read more",
+      "image, Our office",
+      "button, (no name)",
+      "edit text, Email address",
+      "checkbox, not checked, Sign me up",
+      "combo box, collapsed, Region",
+      "list, 2 items",
+      "One",
+      "Two",
+      "frame, Video: how to apply",
+      "content information landmark",
+      "Small print"
+    ],
+    "stats": {
+      "headings": 1,
+      "landmarks": 4,
+      "links": 2,
+      "buttons": 1,
+      "images": 1,
+      "fields": 3,
+      "unnamedLinks": 0,
+      "unnamedButtons": 1,
+      "unnamedFields": 0,
+      "imagesNoDescription": 0
+    }
   }
 }

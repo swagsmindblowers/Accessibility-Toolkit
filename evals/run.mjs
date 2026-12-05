@@ -9,6 +9,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { buildTranscript, joinText, MAX_LINES } from '../engine/senses/reading.mjs';
 import { runAudit } from '../engine/index.mjs';
 import { normaliseAddress } from '../app/address.mjs';
 import { safeName, runFolderName, inside, listRuns, previousRun, summaryFor } from '../app/runs.mjs';
@@ -220,6 +221,37 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
   await fs.rm(root, { recursive: true, force: true });
 }
 
+// reading sense (screen reader transcript)
+{
+  const g = results.pages.find((p) => pathOf(p.url) === expected.readingGolden.page);
+  check('reading: the transcript for a known page matches the golden lines exactly', !!g && g.reading && JSON.stringify(g.reading.lines) === JSON.stringify(expected.readingGolden.lines),
+    g && g.reading ? g.reading.lines.join(' | ') : 'no reading record');
+  check('reading: stats count headings, landmarks, links, buttons, fields and unnamed things', !!g && JSON.stringify(g.reading.stats) === JSON.stringify(expected.readingGolden.stats));
+  check('reading: the screen reader lists are filled in', !!g && g.reading.headings[0].text === 'Contact us' && g.reading.landmarks.length === 4 && g.reading.links.length === 2 && g.reading.fields.length === 3);
+  check('reading: every scanned page has a transcript and a timing', results.pages.every((p) => p.reading && p.reading.lines.length > 0 && typeof p.timing.reading === 'number'));
+  check('reading: capturing the tree is cheap (under 500 ms a page on this machine)', results.pages.every((p) => p.timing.reading < 500), results.pages.map((p) => p.timing.reading).join(','));
+  check('reading: transcripts never contain DOM ids or other internals', !JSON.stringify(results.pages.map((p) => p.reading)).includes('backend'));
+  // pure function, synthetic trees
+  const N = (nodeId, role, name, extra = {}) => ({ nodeId: String(nodeId), role: { value: role }, name: { value: name }, ignored: false, childIds: [], ...extra });
+  const tree = (nodes, links = {}) => { for (const [p, kids] of Object.entries(links)) nodes.find((n) => n.nodeId === String(p)).childIds = kids.map(String); nodes.forEach((n) => { for (const k of n.childIds) nodes.find((m) => m.nodeId === k).parentId = n.nodeId; }); return nodes; };
+  const t1 = buildTranscript(tree([N(1, 'RootWebArea', 'T'), N(2, 'none', undefined, { ignored: true }), N(3, 'link', ''), N(4, 'StaticText', 'Hi '), N(5, 'StaticText', 'there'), N(6, 'paragraph', '')], { 1: [2], 2: [6, 3], 6: [4, 5] }), { title: 'T' });
+  check('reading: ignored wrappers are walked through, unnamed links are called out', JSON.stringify(t1.record.lines) === JSON.stringify(['page, T', 'Hi there', 'link, (no name)']) && t1.record.stats.unnamedLinks === 1);
+  const many = [N(1, 'RootWebArea', 'T')]; const ids = [];
+  for (let i = 0; i < 500; i++) { many.push(N(i + 2, 'heading', `H${i}`, { properties: [{ name: 'level', value: { value: 2 } }] })); ids.push(i + 2); }
+  const t2 = buildTranscript(tree(many, { 1: ids }), { title: 'T' });
+  check('reading: long pages are cut at the line cap and say so', t2.record.lines.length === MAX_LINES && t2.record.truncated === true && t2.record.totalLines === 501);
+  check('reading: text pieces join like speech', joinText(['Call us ', 'today', '.']) === 'Call us today.' && joinText(['one', 'two']) === 'one two' && joinText(['(', 'x', ')']) === '(x)');
+  check('reading: a form or region without a name is not announced as a landmark',
+    JSON.stringify(buildTranscript(tree([N(1, 'RootWebArea', 'T'), N(2, 'form', ''), N(3, 'region', 'Offers')], { 1: [2, 3] }), { title: 'T' }).record.lines) === JSON.stringify(['page, T', 'region landmark, Offers']));
+  // an older (schema 2) results file must still open, compare and report
+  try {
+    const old = JSON.parse(await fs.readFile(path.join(here, '..', 'dlc-audit-3', 'results.json'), 'utf8'));
+    const asSets = (l) => l.map((i) => ({ ...i, pages: new Set(i.pages) }));
+    const html = renderHtmlReport({ results: { ...old, issues: asSets(old.issues), thirdPartyIssues: asSets(old.thirdPartyIssues) } });
+    check('compatibility: a schema 2 audit still renders a report and compares with itself', html.length > 5000 && compareRuns(old, old).fixed === 0);
+  } catch (e) { if (e.code !== 'ENOENT') check('compatibility: a schema 2 audit still renders a report', false, e.message); }
+}
+
 // owner guide
 {
   const guide = await fs.readFile(path.join(here, '..', 'docs', 'for-website-owners.md'), 'utf8');
@@ -345,7 +377,7 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
 }
 
 // results v2
-check('results declare schema 2', results.schema === 2);
+check('results declare schema 3', results.schema === 3);
 const allFindings = results.pages.flatMap((p) => [...p.custom, ...p.thirdParty, ...p.axe.violations]);
 check('every finding has method and confidence', allFindings.every((f) => f.method && f.confidence));
 check('every element has a fingerprint', allFindings.every((f) => (f.elements || []).every((e) => /^[0-9a-f]{12}$/.test(e.fingerprint))));

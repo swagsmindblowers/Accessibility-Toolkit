@@ -1,7 +1,7 @@
 // Results v2: say HOW each finding was made, how far to trust it, and where it shows up.
 import crypto from 'node:crypto';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;   // 3 adds per-page `reading` (transcript and lists) and `timing`
 
 // method: rule (a fixed test with a clear pass/fail) | heuristic (a measurement that can be wrong)
 //         | ai (judged by an AI model; added in a later milestone) | needs-person (only a human can decide)

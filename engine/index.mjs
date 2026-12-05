@@ -5,6 +5,7 @@
 //   target: 'https://example.org'        start address (crawl mode), or
 //   urls: ['https://...', ...]           explicit list (no crawling),
 //   maxPages = 12, delay = 500 (ms), sitemap = false, keepQuery = false, debug = false,
+//   senses = { reading: true, sight: 0 },
 //   screenshots = false (keep a small JPEG of each page in memory as page._shot),
 //   chromePath, noSandbox, signal (AbortSignal to cancel)
 // }
@@ -17,6 +18,7 @@ import { personasFor, severityFor, wcagFromTags } from '../scanners/triage.mjs';
 import { aggregate } from '../scanners/report.mjs';
 import { enrichPages, SCHEMA_VERSION } from './enrich.mjs';
 import { collectCmsSignals, cmsFromSignals } from './plain.mjs';
+import { runSenses } from './senses/index.mjs';
 import { inPageArgs } from '../scanners/evidence.mjs';
 import {
   classifyLink, pageKey, parentSections, parseRobots, parseSitemap, roundRobinBySection, sameSite, sectionOf, siteKey,
@@ -277,6 +279,9 @@ export async function runAudit(config, onEvent = () => {}) {
       }
 
       const custom = await runCustomChecks(page, { site });
+      const sensed = await runSenses(page, { config, site });
+      for (const f of sensed.findings) custom.findings.push(f);
+      for (const f of sensed.thirdParty) thirdParty.push(f);
       for (const f of custom.thirdParty) thirdParty.push({ source: 'custom', ...f });
       const v = variants.get(entry.key);
       pages.push({
@@ -285,6 +290,7 @@ export async function runAudit(config, onEvent = () => {}) {
         axe: { violations, needsReview, needsReviewThirdParty, passes: axe.passes.length },
         custom: custom.findings, thirdParty,
         meta: { ...custom.meta, cms: cmsFromSignals(await page.evaluate(collectCmsSignals)) },
+        reading: sensed.reading, timing: sensed.timing,
       });
       onEvent({ type: 'page-done', index: pages.length, url: landed });
     } catch (e) {
