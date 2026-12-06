@@ -1,12 +1,13 @@
 // Runs the senses for one page and returns what to add to that page's record.
 // Each sense is timed, so the app's time estimates come from measurements and not guesses.
 import { captureReading, readingChecks } from './reading.mjs';
+import { mediaInventory } from './hearing.mjs';
 import { renderModes, cheapSightChecks, targetSizeCheck, contrastOverImages, contrastTargetsFrom, ocrImages } from './sight.mjs';
 
 // config.senses = { reading: true, sight: N }  (sight is how many pages get the heavier visual pass; added next)
 export async function runSenses(page, { config = {}, site, sight = false, axeIncomplete = [], ocr = null } = {}) {
   const senses = config.senses || {};
-  const out = { reading: null, renders: null, findings: [], thirdParty: [], timing: {}, contrast: null, ocr: null };
+  const out = { reading: null, renders: null, findings: [], thirdParty: [], timing: {}, contrast: null, ocr: null, hearing: null };
   if (senses.reading !== false) {
     const t = Date.now();
     try {
@@ -21,6 +22,17 @@ export async function runSenses(page, { config = {}, site, sight = false, axeInc
     }
     out.timing.reading = Date.now() - t;
   }
+  // Audio and video on the page: what is there, and what plays by itself. Cheap, so every page.
+  if (senses.hearing !== false) {
+    const t = Date.now();
+    try {
+      const h = await mediaInventory(page, { site });
+      out.findings.push(...h.findings); out.thirdParty.push(...h.thirdParty);
+      out.hearing = { media: h.media };
+    } catch (e) { out.hearing = { error: e.message }; }
+    out.timing.hearing = Date.now() - t;
+  }
+
   // Cheap checks on what is on screen, for every page.
   {
     const t = Date.now();

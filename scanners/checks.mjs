@@ -54,7 +54,6 @@ function inPageContentChecks(a) {
   const genericLinks = all('a[href]').filter((e) => !e.getAttribute('aria-label') && generic.test(e.textContent.trim()));
   const pdfs = all('a[href]').filter((e) => /\.pdf($|\?)/i.test(e.getAttribute('href')));
   const embeds = all('iframe[src]').filter((f) => /youtube|youtu\.be|vimeo|wistia|loom|soundcloud|spotify/i.test(f.src));
-  const autoplay = all('video[autoplay], audio[autoplay]').filter((m) => !m.hasAttribute('muted') || !m.hasAttribute('controls'));
   const placeholderOnly = all('input[placeholder], textarea[placeholder]').filter((e) =>
     !['hidden', 'submit', 'button'].includes(e.type)
     && !e.getAttribute('aria-label') && !e.getAttribute('aria-labelledby') && !e.getAttribute('title')
@@ -84,7 +83,6 @@ function inPageContentChecks(a) {
     pdfs: pack(pdfs, (e) => ({ href: e.getAttribute('href') })),
     // Who picks the video and its captions is the site's job, so embedded players are never filed as "third-party".
     embeds: pack(embeds, (e) => ({ src: e.src }), true),
-    autoplay: pack(autoplay),
     placeholderOnly: pack(placeholderOnly),
     videosNoTrack: pack(videosNoTrack),
     hasReducedMotion,
@@ -129,7 +127,7 @@ async function pixelsChanged(page, a, b) {
 // Does focusing this element visibly change the area around it? Compares small screenshots taken
 // focused and blurred. Returns true, false, or null when it cannot tell (animating area, no size, embedded frame).
 async function focusIsVisible(page, stop) {
-  if (stop.tag === 'iframe' || stop.tag === 'object' || stop.tag === 'embed') return null;
+  if (['iframe', 'object', 'embed', 'video', 'audio'].includes(stop.tag)) return null;   // their focus ring is drawn inside, where a picture of the outside cannot tell
   const vp = page.viewportSize();
   const pad = 10;
   const x = Math.max(0, Math.floor(stop.rect.x - pad));
@@ -175,10 +173,10 @@ export async function keyboardJourney(page, args, maxTabs = 50) {
     }, args);
     if (info.body) break;
     const key = info.selector;
-    // Inside an <iframe>/<embed>/<object>, document.activeElement stays on the frame element while Tab moves through
+    // Inside an <iframe>/<embed>/<object>, or a <video>/<audio> with built-in controls, document.activeElement stays on the element while Tab moves through
     // controls we cannot see. Repeated presses there are normal (a video player has many buttons), so they are not a trap
     // unless focus stays put for a very long time.
-    if (['iframe', 'embed', 'object'].includes(info.tag)) {
+    if (['iframe', 'embed', 'object', 'video', 'audio'].includes(info.tag)) {
       if (key === last) {
         inFrame++;
         if (inFrame >= FRAME_PRESSES_BEFORE_TRAP) return { stops, trapped: info };
@@ -298,10 +296,6 @@ export async function runCustomChecks(page, { site } = {}) {
   emit({ id: 'embedded-media-captions', title: 'Embedded video/audio: captions and transcript need checking by a person',
     severity: 'Advisory', personas: ['deaf'], wcag: ['1.2.1', '1.2.2'], advisory: true }, c.embeds,
   (s) => shortList(s.items, (i) => i.src));
-
-  emit({ id: 'autoplay-media', title: 'Media that plays automatically',
-    severity: 'High', personas: ['blind', 'cognitive', 'deaf'], wcag: ['1.4.2', '2.2.2'] }, c.autoplay,
-  (s) => `${s.count} element(s) play automatically`);
 
   if (c.animations.total > 0 && !c.hasReducedMotion) {
     emit({ id: 'no-reduced-motion', title: 'Animations running with no prefers-reduced-motion handling found',

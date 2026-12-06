@@ -38,7 +38,9 @@
       "/taborder.html",
       "/alt.html",
       "/inputs.html",
-      "/alt-file.html"
+      "/alt-file.html",
+      "/media-bad.html",
+      "/media-good.html"
     ],
     "mustScanOnce": [
       "/search.html"

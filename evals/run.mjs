@@ -30,7 +30,8 @@ import { classifyLink, pageKey, parseRobots, parseSitemap, parseUrlList, roundRo
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'broken-site');
-const TYPES = { '.xml': 'application/xml', '.html': 'text/html', '.png': 'image/png' };
+const TYPES = { '.xml': 'application/xml', '.html': 'text/html', '.png': 'image/png', '.mp3': 'audio/mpeg', '.mp4': 'video/mp4', '.vtt': 'text/vtt' };
+const BINARY = new Set(['image/png', 'audio/mpeg', 'video/mp4']);
 let port = 0;
 // "localhost" and "www.localhost" are the same machine but different origins: a stand-in for a site that uses both
 const ORIGIN = () => `http://localhost:${port}`;
@@ -41,7 +42,7 @@ const server = http.createServer(async (req, res) => {
     const type = TYPES[path.extname(p)] || 'text/html';
     let body = await fs.readFile(path.join(root, p));
     // only text files are templated; pictures must go out as the exact bytes they are
-    if (type !== 'image/png') body = body.toString().replaceAll('__WWW_ORIGIN__', WWW_ORIGIN()).replaceAll('__ORIGIN__', ORIGIN());
+    if (!BINARY.has(type)) body = body.toString().replaceAll('__WWW_ORIGIN__', WWW_ORIGIN()).replaceAll('__ORIGIN__', ORIGIN());
     res.writeHead(200, { 'content-type': type });
     res.end(body);
   } catch { res.writeHead(404); res.end('nope'); }
@@ -310,6 +311,43 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
     && embedInfo('https://w.soundcloud.com/player/?url=x').kind === 'audio' && embedInfo('https://open.spotify.com/embed/episode/1').kind === 'audio');
   check('embeds: an unknown site, a look-alike host and rubbish are not players', embedInfo('https://example.org/embed/1') === null && embedInfo('https://notyoutube.com/embed/1') === null && embedInfo('https://youtube.com.evil.example/x') === null && embedInfo('') === null);
   check('media links: audio and video files are told apart by their extension, ignoring the query and case', mediaLinkKind('/a/talk.mp3?x=1') === 'audio' && mediaLinkKind('/v/clip.MP4') === 'video' && mediaLinkKind('/page.html') === null && mediaLinkKind('https://x.org/a.m4a#t=5') === 'audio');
+}
+
+// hearing: the media inventory and what plays by itself
+{
+  const pg = (u) => results.pages.find((p) => pathOf(p.url) === u);
+  const on = (u, id) => { const p = pg(u); return p ? p.custom.filter((f) => f.id === id) : []; };
+  const sels = (fs_) => fs_.flatMap((f) => f.elements.map((e) => e.selector));
+  const txt = (fs_) => fs_.flatMap((f) => f.elements.map((e) => `${e.selector} ${e.html} ${e.note || ''}`)).join('\n');
+  const bad = '/media-bad.html', good = '/media-good.html';
+
+  const sound = on(bad, 'audio-autoplay');
+  check('autoplay sound: flags the attribute, the script-made Audio and the embed with autoplay=1 (and no more)', sound.length === 1 && sound[0].count === 3 && sels(sound).includes('#auto-attr') && sels(sound).includes('(made by a script, not in the page)') && sels(sound).includes('#yt-auto'), `${sels(sound)} count ${sound[0] && sound[0].count}`);
+  check('autoplay sound: leaves alone autoplay WITH a pause control, muted autoplay and a player that does not autoplay', !['#auto-controls', '#auto-muted', '#yt-calm', '#motion-bad'].some((x) => sels(sound).includes(x)), sels(sound).join(','));
+  check('autoplay sound: says how it was found (attribute, script, embed address)', /\(attribute\)/.test(txt(sound)) && /\(script\)/.test(txt(sound)) && /autoplay in its address/.test(txt(sound)));
+  const motion = on(bad, 'autoplay-motion');
+  check('autoplay motion: flags a silent looping video with no controls, not the one with controls', motion.length === 1 && sels(motion).join() === '#motion-bad', sels(motion).join());
+  const nt = on(bad, 'audio-no-transcript');
+  check('no transcript: flags the recording and the audio link with nothing beside them, not the one with a transcript link', ['#pod-bad', '#link-bad'].every((x) => sels(nt).includes(x)) && !sels(nt).includes('#pod-good'), sels(nt).join(','));
+  check('no transcript: audio made by a script is not blamed for missing a transcript', !sels(nt).includes('(made by a script, not in the page)'));
+  const ad = on(bad, 'audio-description-check');
+  check('audio description: an advisory listing videos with no description track, leaving out the one that has it', ad.length === 1 && ad[0].advisory === true && sels(ad).includes('#vid-plain') && !sels(ad).includes('#vid-described'), sels(ad).join(','));
+  check('media done well: nothing about sound, motion, transcripts or description is reported', ['audio-autoplay', 'autoplay-motion', 'audio-no-transcript', 'audio-description-check'].every((id) => on(good, id).length === 0), JSON.stringify(pg(good).custom.map((f) => f.id)));
+  check('the old attribute-only autoplay check is gone, replaced by the two new ones', !results.issues.some((i) => i.id === 'autoplay-media') && results.issues.some((i) => i.id === 'audio-autoplay'));
+  const other = results.pages.filter((p) => ![bad, good].includes(pathOf(p.url)) && p.custom.some((f) => ['audio-autoplay', 'autoplay-motion'].includes(f.id))).map((p) => pathOf(p.url));
+  check('autoplay checks raise no alarm on any other fixture page', other.length === 0, other.join(','));
+
+  const inv = pg(bad).hearing.media;
+  const by = (s) => inv.filter((m) => m.source === s);
+  check('inventory: counts elements, script-made media, embeds and links on the bad page', by('element').length === 9 && by('script').length === 1 && by('embed').length === 2 && by('link').length === 1, `${by('element').length}/${by('script').length}/${by('embed').length}/${by('link').length}`);
+  const rec = (sel) => inv.find((m) => m.selector === sel);
+  check('inventory: captions and description tracks are read from the page', rec('#vid-plain').captions === true && rec('#motion-bad').captions === false && rec('#vid-described').descriptions === true && rec('#vid-plain').descriptions === false);
+  check('inventory: a transcript beside a recording is found, and a missing one is not invented', rec('#pod-good').transcript === true && rec('#pod-bad').transcript === false && rec('#link-bad').transcript === false);
+  check('inventory: players are recognised by provider, with autoplay read from the address', rec('#yt-auto').provider === 'YouTube' && rec('#yt-auto').autoplay === 'embed' && rec('#yt-calm').autoplay === false);
+  check('inventory: controls, muted and loop are recorded', rec('#auto-controls').controls === true && rec('#auto-attr').controls === false && rec('#auto-muted').muted === true && rec('#auto-attr').loop === true);
+  check('inventory: the whole inventory is small enough to keep in the results file', JSON.stringify(inv).length < 20000, `${JSON.stringify(inv).length} bytes`);
+  check('inventory: every page has a hearing record and a timing, and the typical page costs under 100 ms', results.pages.every((p) => p.hearing && Array.isArray(p.hearing.media) && typeof p.timing.hearing === 'number') && (() => { const m = results.pages.map((p) => p.timing.hearing).sort((a, b) => a - b); return m[Math.floor(m.length / 2)] < 100; })());
+  check('inventory: the new checks have plain wording and honest labels', ['audio-autoplay', 'autoplay-motion', 'audio-no-transcript', 'audio-description-check'].every((k) => PLAIN['custom:' + k] && PLAIN['custom:' + k].fix) && methodFor('custom', 'audio-no-transcript', false) === 'heuristic' && methodFor('custom', 'audio-description-check', true) === 'needs-person');
 }
 
 // reading sense (screen reader transcript)
@@ -695,7 +733,7 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
 }
 
 // results v2
-check('results declare schema 3', results.schema === 3);
+check('results declare schema 4', results.schema === 4);
 const allFindings = results.pages.flatMap((p) => [...p.custom, ...p.thirdParty, ...p.axe.violations]);
 check('every finding has method and confidence', allFindings.every((f) => f.method && f.confidence));
 check('every element has a fingerprint', allFindings.every((f) => (f.elements || []).every((e) => /^[0-9a-f]{12}$/.test(e.fingerprint))));

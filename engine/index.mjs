@@ -20,6 +20,7 @@ import { enrichPages, SCHEMA_VERSION } from './enrich.mjs';
 import { collectCmsSignals, cmsFromSignals } from './plain.mjs';
 import { runSenses } from './senses/index.mjs';
 import { createOcr } from './senses/ocr.mjs';
+import { playHook } from './senses/hearing.mjs';
 import { inPageArgs } from '../scanners/evidence.mjs';
 import {
   classifyLink, pageKey, parentSections, parseRobots, parseSitemap, roundRobinBySection, sameSite, sectionOf, siteKey,
@@ -67,6 +68,8 @@ export async function runAudit(config, onEvent = () => {}) {
     userAgent: 'Mozilla/5.0 (compatible; a11y-toolkit audit; +accessibility review)',
   });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    // Records any attempt by a page to start audio or video by itself, before the page's own scripts run.
+    await context.addInitScript(playHook);
     // Reading words inside pictures (offline OCR). Only used on photographed pages. If it cannot start, carry on without it.
     let ocr = null;
     let ocrState = 'off';
@@ -310,7 +313,7 @@ export async function runAudit(config, onEvent = () => {}) {
         axe: { violations, needsReview, needsReviewThirdParty, passes: axe.passes.length },
         custom: custom.findings, thirdParty,
         meta: { ...custom.meta, cms: cmsFromSignals(await page.evaluate(collectCmsSignals)), ...(sensed.contrast ? { contrast: sensed.contrast } : {}), ...(sensed.ocr ? { ocr: sensed.ocr } : {}) },
-        reading: sensed.reading, timing: sensed.timing, _renders: sensed.renders,
+        reading: sensed.reading, hearing: sensed.hearing, timing: sensed.timing, _renders: sensed.renders,
       });
       onEvent({ type: 'page-done', index: pages.length, url: landed });
     } catch (e) {

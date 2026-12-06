@@ -21,10 +21,10 @@ let port = 0;
 const server = http.createServer(async (req, res) => {
   const p = req.url === '/' ? '/index.html' : req.url.split('?')[0];
   try {
-    const png = p.endsWith('.png');
+    const png = /\.(png|mp3|mp4)$/.test(p);
     let body = await fs.readFile(path.join(root, p));
     if (!png) body = body.toString().replaceAll('__WWW_ORIGIN__', `http://www.localhost:${port}`).replaceAll('__ORIGIN__', `http://localhost:${port}`);
-    res.writeHead(200, { 'content-type': png ? 'image/png' : p.endsWith('.xml') ? 'application/xml' : 'text/html' });
+    res.writeHead(200, { 'content-type': p.endsWith('.png') ? 'image/png' : p.endsWith('.mp3') ? 'audio/mpeg' : p.endsWith('.mp4') ? 'video/mp4' : p.endsWith('.xml') ? 'application/xml' : 'text/html' });
     res.end(body);
   } catch { res.writeHead(404); res.end('nope'); }
 });

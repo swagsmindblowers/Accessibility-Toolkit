@@ -99,10 +99,10 @@ export function generateSession(results, { now = new Date() } = {}) {
       'Can you tap the menu, links and buttons without hitting the wrong one? Does it ever scroll sideways?'] });
 
   // 5. captions and audio
-  const media = [...new Map([...pagesWith(results, 'video-no-captions-track'), ...pagesWith(results, 'embedded-media-captions'), ...pagesWith(results, 'autoplay-media')].map((p) => [p.url, p])).values()].slice(0, 5);
+  const media = [...new Map([...pagesWith(results, 'video-no-captions-track'), ...pagesWith(results, 'embedded-media-captions'), ...pagesWith(results, 'audio-autoplay'), ...pagesWith(results, 'autoplay-motion'), ...pagesWith(results, 'audio-no-transcript')].map((p) => [p.url, p])).values()].slice(0, 5);
   for (const p of media) {
     add({ group: 'media', title: `Check the captions on ${name(p)}`, page: p.url,
-      relatesTo: ['custom:video-no-captions-track', 'custom:embedded-media-captions', 'custom:autoplay-media'],
+      relatesTo: ['custom:video-no-captions-track', 'custom:embedded-media-captions', 'custom:audio-autoplay', 'custom:autoplay-motion', 'custom:audio-no-transcript'],
       instructions: ['Play each video with the sound off and the captions on.', 'Are the captions there, accurate, and in time? Are names and numbers right?',
         'Is there a text version (transcript) for anything that is only audio?', 'Does anything start playing by itself?'] });
   }

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><title>Media problems</title></head>
+<body>
+<main>
+<h1>Media problems</h1>
+
+<h2>Sound that starts by itself</h2>
+<audio id="auto-attr" src="/tone.mp3" autoplay loop></audio>
+<audio id="auto-controls" src="/tone.mp3" autoplay loop controls></audio>
+<audio id="auto-muted" src="/tone.mp3" autoplay loop muted></audio>
+<script>
+  const sneaky = new Audio('/tone.mp3');
+  sneaky.loop = true;
+  sneaky.play().catch(() => {});
+</script>
+
+<h2>Moving pictures that start by themselves</h2>
+<video id="motion-bad" src="/clip.mp4" autoplay muted loop width="160" height="120"></video>
+<video id="motion-controls" src="/clip.mp4" autoplay muted loop controls width="160" height="120"></video>
+
+<h2>Audio and transcripts</h2>
+<p><audio id="pod-bad" src="/tone.mp3" controls></audio></p>
+<figure><audio id="pod-good" src="/tone.mp3" controls></audio><figcaption>Episode two. <a href="/short.html">Read the transcript</a></figcaption></figure>
+<p><a id="link-bad" href="/tone.mp3">Download the audio</a></p>
+
+<h2>Video and audio description</h2>
+<video id="vid-plain" src="/clip.mp4" controls width="160" height="120"><track kind="captions" srclang="en" src="/none.vtt"></video>
+<video id="vid-described" src="/clip.mp4" controls width="160" height="120"><track kind="descriptions" srclang="en" src="/none.vtt"></video>
+
+<h2>An embedded player that starts by itself</h2>
+<div style="margin-top:3000px"><iframe id="yt-auto" title="A talk" loading="lazy" src="https://www.youtube.com/embed/abc123?autoplay=1" width="300" height="150"></iframe></div>
+<div><iframe id="yt-calm" title="Another talk" loading="lazy" src="https://www.youtube.com/embed/def456" width="300" height="150"></iframe></div>
+</main>
+</body>
+</html>
