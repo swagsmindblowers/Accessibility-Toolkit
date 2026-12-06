@@ -6,9 +6,10 @@ export const RESULTS = ['worked', 'did-not-work', 'could-not-do'];
 const PHOTO_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 const MAX_PHOTO = 10 * 1024 * 1024;
 
+let saves = 0;
 export async function saveSession(file, session) {
   // write to a temporary file then rename, so a crash never leaves half a session on disk
-  const tmp = `${file}.tmp`;
+  const tmp = `${file}.${process.pid}.${++saves}.tmp`;   // its own name, so two saves can never trip over one temporary file
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(tmp, JSON.stringify(session, null, 2));
   await fs.rename(tmp, file);

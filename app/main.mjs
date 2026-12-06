@@ -142,6 +142,16 @@ ipcMain.handle('report:pdf', async (e, dir) => {
   } finally { pdfWin.destroy(); }
 });
 
+// Two requests that both read the session file, change it and write it back must not overlap: the later write would wipe
+// out the earlier change (a note typed at the moment a picture was attached would vanish). Changes to one file go one at a time.
+const queues = new Map();
+function inOrder(key, task) {
+  const run = (queues.get(key) || Promise.resolve()).catch(() => {}).then(task);
+  queues.set(key, run);
+  run.catch(() => {}).finally(() => { if (queues.get(key) === run) queues.delete(key); });
+  return run;
+}
+
 ipcMain.handle('session:get', async (e, dir) => {
   guard(e);
   const s = await loadSession(path.join(dirArg(runsRoot, dir), 'session.json'));
@@ -150,9 +160,11 @@ ipcMain.handle('session:get', async (e, dir) => {
 ipcMain.handle('session:set', async (e, { dir, id, result, notes } = {}) => {
   guard(e);
   const file = path.join(dirArg(runsRoot, dir), 'session.json');
-  const s = setStep(await loadSession(file), id, { result, notes });
-  await saveSession(file, s);
-  return { session: s, progress: progress(s) };
+  return inOrder(file, async () => {
+    const s = setStep(await loadSession(file), id, { result, notes });
+    await saveSession(file, s);
+    return { session: s, progress: progress(s) };
+  });
 });
 ipcMain.handle('session:photo', async (e, { dir, id } = {}) => {
   guard(e);
@@ -166,9 +178,11 @@ ipcMain.handle('session:photo', async (e, { dir, id } = {}) => {
   try {
     const rel = await attachPhoto(d, id, src);
     const file = path.join(d, 'session.json');
-    const s = setStep(await loadSession(file), id, { photo: rel });
-    await saveSession(file, s);
-    return { ok: true, session: s, progress: progress(s) };
+    return await inOrder(file, async () => {
+      const s = setStep(await loadSession(file), id, { photo: rel });
+      await saveSession(file, s);
+      return { ok: true, session: s, progress: progress(s) };
+    });
   } catch (err) { return { ok: false, error: err.message }; }
 });
 ipcMain.handle('report:rebuild', async (e, dir) => {

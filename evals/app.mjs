@@ -276,6 +276,15 @@ await zoom(4); await noSideways('session at 400%'); await zoom(1);
 const sessionOnDisk = JSON.parse(await fs.readFile(path.join(runDir, 'session.json'), 'utf8'));
 check('answers, notes and the picture were saved to disk', sessionOnDisk.steps[0].result === 'worked' && sessionOnDisk.steps[1].result === 'did-not-work'
   && sessionOnDisk.steps[1].notes.includes('Pictures had no description') && /^photos\//.test(sessionOnDisk.steps[1].photo));
+// Many saves at once must all survive (a note typed while a picture is attached used to be lost on a slow machine)
+await win.evaluate(async () => {
+  const data = await window.a11y.getSession(currentDir);
+  const ids = data.session.steps.slice(10, 18).map((x) => x.id);
+  await Promise.all([...ids.map((id, i) => window.a11y.setStep({ dir: currentDir, id, notes: 'overlap note ' + i, result: i % 2 ? 'worked' : 'did-not-work' })),
+    window.a11y.attachPhoto({ dir: currentDir, id: ids[0] }), window.a11y.setStep({ dir: currentDir, id: ids[0], notes: 'overlap note 0 again' })]);
+});
+const overlapped = JSON.parse(await fs.readFile(path.join(runDir, 'session.json'), 'utf8')).steps.slice(10, 18);
+check('eight overlapping saves, a picture and a note on the same step: every one survives on disk', overlapped.every((x, i) => (i === 0 ? x.notes === 'overlap note 0 again' && /^photos\//.test(x.photo) : x.notes === 'overlap note ' + i) && x.result === (i % 2 ? 'worked' : 'did-not-work')), JSON.stringify(overlapped.map((x) => [x.notes, !!x.photo, x.result])));
 await win.click('#ses-update');
 await win.waitForFunction(() => document.getElementById('ses-message').textContent.startsWith('Done'));
 const rebuilt = await fs.readFile(path.join(runDir, 'report.html'), 'utf8');
