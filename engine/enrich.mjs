@@ -9,7 +9,7 @@ const HEURISTIC_IDS = new Set([
   'no-focus-indicator', 'text-spacing-clipping', 'keyboard-trap', 'reading-level', 'no-reduced-motion',
   'link-purpose-duplicate', 'reading-order-mismatch', 'tab-order-jump',
   'contrast-over-image', 'poor-alt-text', 'input-boundary-contrast', 'target-size-small', 'text-in-image-not-in-alt',
-  'audio-autoplay', 'autoplay-motion', 'audio-no-transcript', 'captions-mismatch', 'captions-missing-parts', 'speech-without-captions', 'flashing-content',
+  'audio-autoplay', 'autoplay-motion', 'audio-no-transcript', 'captions-mismatch', 'captions-missing-parts', 'speech-without-captions', 'flashing-content', 'flash-check-unclear',
 ]);
 
 export function methodFor(source, id, advisory) {

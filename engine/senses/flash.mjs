@@ -10,7 +10,9 @@ export const FLASH_DEFAULTS = {
   area: 0.1,             // share of the screen that must change together (WCAG's area is about 11 per cent of a 1024x768 screen)
   windowSec: 1,
   flagAt: 7,             // brightness changes in one second: a little more than three full flashes
-  maxGap: 0.12,          // if frames are further apart than this on average, the capture is too slow to judge
+  maxGap: 0.12,          // for fixed-rate sampling: if frames are further apart than this on average, the capture is too slow to judge
+  suspectAt: 5,          // this many changes in a second is not proof, but too close to the line to call safe
+  eventDriven: false,    // true when frames arrive only when the page repaints (a screen capture): then sparse frames mean a calm page, not a slow capture
 };
 
 // sRGB 0..255 to relative luminance 0..1
@@ -22,7 +24,7 @@ export function relativeLuminance(r, g, b) {
 // frames: [{ t: seconds, cells: number[] (relative luminance of each grid cell) }]
 export function analyseFlashes(frames, options = {}) {
   const o = { ...FLASH_DEFAULTS, ...options };
-  const out = { flagged: false, reliable: true, frames: frames.length, durationSec: 0, changesPerSecond: 0, flashesPerSecond: 0, at: null, areaMax: 0, note: '' };
+  const out = { flagged: false, suspect: false, reliable: true, frames: frames.length, durationSec: 0, changesPerSecond: 0, flashesPerSecond: 0, at: null, areaMax: 0, note: '' };
   if (frames.length < 3) { out.reliable = false; out.note = 'Too few frames were captured to judge.'; return out; }
   out.durationSec = +(frames[frames.length - 1].t - frames[0].t).toFixed(2);
   const gaps = frames.slice(1).map((f, i) => f.t - frames[i].t).sort((a, b) => a - b);
@@ -55,7 +57,9 @@ export function analyseFlashes(frames, options = {}) {
   out.flashesPerSecond = +(best / 2).toFixed(1);
   out.at = best >= 2 ? +(bestAt - frames[0].t).toFixed(2) : null;
   out.flagged = best >= o.flagAt;
-  if (!out.flagged && medianGap > o.maxGap) {
+  out.suspect = !out.flagged && best >= o.suspectAt;
+  if (out.suspect) out.note = `The page changes brightness quickly (${best} times in one second). That is close enough to the limit that a person should look at it.`;
+  if (!out.flagged && !o.eventDriven && medianGap > o.maxGap) {
     out.reliable = false;
     out.note = 'Frames were captured too slowly to rule out fast flashing.';
   }

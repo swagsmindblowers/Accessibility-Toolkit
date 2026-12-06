@@ -164,6 +164,19 @@ export const PLAIN = {
   'custom:audio-description-check': E('Videos that may need audio description',
     'Some videos show things the speech never says, such as text on screen or what people are doing. People who cannot see the picture miss it.',
     'Watch each video with your eyes closed. If you lose important information, add a spoken description or a second version with one.', { boost: 0.6 }),
+  'custom:flashing-content': E('Content that flashes',
+    'Something on the page flashes more than three times a second over a large part of the screen. Flashing like this can trigger seizures in some people, so it is one of the most serious problems a page can have.',
+    'Remove the flashing, or slow it to fewer than three flashes a second, or make it much smaller. Check animated pictures, banners and videos. Look at the page yourself, keeping away from anyone who is sensitive to flashing.',
+    { boost: 1.8 }),
+  'custom:flash-check-unclear': E('Flashing could not be checked on this page', 'The check for flashing could not give an answer for this page.', 'Look at the page yourself for anything that flashes quickly.', { boost: 0.4 }),
+  'custom:captions-mismatch': E('Captions that do not match what is said',
+    'A computer listened to a video and the captions are quite different from the words spoken. Deaf and hard of hearing people read the captions, so wrong captions give them the wrong information.',
+    'Watch the video with the captions on and correct them. A draft transcript made from the sound is saved in the transcripts folder to help. It will contain mistakes too, so check it as you go.',
+    { boost: 1.3 }),
+  'custom:captions-missing-parts': E('Stretches of speech with no captions',
+    'A computer listened to a video and found stretches of speech where there is no caption on screen. Deaf and hard of hearing people miss that part completely.',
+    'Add captions for the missing parts. A draft transcript with times is saved in the transcripts folder, which you can use as a starting point and then correct.',
+    { boost: 1.3 }),
   // ---- advisories: a person has to decide ----
   'custom:reading-level': E('Wording may be hard to read', 'The text reads at a fairly high level. This is a rough guide only.', 'Use shorter sentences and everyday words. Ask someone who does not know your work to read a page and tell you what is unclear.', { boost: 0.5 }),
   'custom:pdf-links': E('PDF documents need checking', 'PDFs are not tested here. Many PDFs cannot be read by screen readers.', 'Open each PDF with a screen reader or a PDF checker, or put the content on a web page instead.'),
@@ -176,6 +189,7 @@ export function plainFor(key, fallbackTitle = '') {
   return { title: fallbackTitle || key, what: '', fix: 'Share the technical details below with your developer.', boost: 1, known: false };
 }
 
+const URGENT = new Set(['custom:flashing-content', 'custom:keyboard-trap']);
 const WEIGHT = { Critical: 5, High: 4, Medium: 2, Low: 1, Advisory: 0 };
 const TRUST = { rule: 1, heuristic: 0.7, ai: 0.7, 'needs-person': 0 };
 
@@ -190,7 +204,8 @@ export function topThree(issues, n = 3) {
       const score = WEIGHT[i.severity] * (0.3 + 0.7 * share) * (TRUST[i.method ?? 'rule'] ?? 1) * p.boost;
       return { key: i.key, severity: i.severity, scope: i.scope, pages: i.pages.size ?? i.pages.length, score: +score.toFixed(2), plain: p };
     })
-    .sort((a, b) => b.score - a.score)
+    // Problems that can physically harm a person lead the list, whatever their reach: flashing (seizures) and keyboard traps.
+    .sort((a, b) => (URGENT.has(b.key) - URGENT.has(a.key)) || b.score - a.score)
     .slice(0, n);
 }
 

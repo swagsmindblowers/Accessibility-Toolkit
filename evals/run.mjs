@@ -9,6 +9,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { captureFlash, flashFindings } from '../engine/senses/flashcapture.mjs';
 import { analyseMedia, compareCaptions, chooseMedia, refineCaptionFindings } from '../engine/senses/hearing.mjs';
 import { wordsToChunks } from '../engine/senses/captions.mjs';
 import { createAsr, preflightAsr, transcribeLimit } from '../engine/senses/asr.mjs';
@@ -66,13 +67,13 @@ const outList = path.join(here, '..', 'out-eval-urls');
 const outSight = path.join(here, '..', 'out-eval-sight');
 const sightList = path.join(here, '..', 'out-eval-sight.txt');
 const listFile = path.join(here, '..', 'out-eval-urls.txt');
-await fs.writeFile(sightList, ['colours', 'contrast-image', 'target', 'ocr', 'reading-golden', 'short', 'captions-good', 'captions-wrong', 'captions-partial', 'captions-none', 'captions-silent', 'captions-french', 'captions-link'].map((n) => `${ORIGIN()}/${n}.html`).join('\n') + '\n');
+await fs.writeFile(sightList, ['colours', 'contrast-image', 'target', 'ocr', 'reading-golden', 'short', 'captions-good', 'captions-wrong', 'captions-partial', 'captions-none', 'captions-silent', 'captions-french', 'captions-link', 'flash-bad', 'flash-slow', 'flash-small', 'flash-fade', 'flash-carousel', 'flash-bright', 'flash-calm'].map((n) => `${ORIGIN()}/${n}.html`).join('\n') + '\n');
 await fs.writeFile(listFile, `# explicit list\n${ORIGIN()}/short.html\n\n${ORIGIN()}/search.html?q=a\n${ORIGIN()}/search.html?q=b\n`);
 
 let code = await run([ORIGIN() + '/', '--sitemap', '--max-pages', '45', '--screenshots'], outCrawl);
 if (code === 0) code = await run([ORIGIN() + '/', '--keep-query', '--max-pages', '45', '--concurrency', '3'], outKeep);
 if (code === 0) code = await run(['--urls', listFile], outList);
-if (code === 0) code = await run(['--urls', sightList, '--screenshots', '--sight', '5', '--hearing', '13', '--media', '6'], outSight);
+if (code === 0) code = await run(['--urls', sightList, '--screenshots', '--sight', '5', '--hearing', '20', '--media', '6'], outSight);
 if (code === 0) code = await run([ORIGIN() + '/', '--max-pages', '2'], outOrder);
 server.close();
 if (code !== 0) process.exit(code);
@@ -303,6 +304,11 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
   const slow = analyseFlashes(frames({ hz: 8, fps: 4 }));
   check('flashing: a capture taken too slowly says it cannot judge, instead of saying all is well', !slow.reliable && /too slowly/.test(slow.note) && !slow.flagged, JSON.stringify(slow));
   check('flashing: too few frames says it cannot judge', !analyseFlashes(frames({ hz: 8, secs: 0.03 })).reliable);
+  const ev = analyseFlashes(frames({ hz: 2, fps: 4 }), { eventDriven: true });
+  check('flashing: from a screen capture (frames only on repaint) sparse frames mean a calm page, not an unreliable capture', ev.reliable && !ev.flagged && !ev.suspect, JSON.stringify(ev));
+  const three = analyseFlashes(frames({ hz: 3 }));
+  check('flashing: 3 flashes a second is not flagged but is "suspect", because it sits on the line and a person should look', !three.flagged && three.suspect && /person should look/.test(three.note), JSON.stringify(three));
+  check('flashing: 2 flashes a second is not suspect either', !analyseFlashes(frames({ hz: 2 })).suspect && !analyseFlashes(frames({ hz: 2 })).flagged);
   check('flashing: the report numbers are given (when, how many)', f8.at !== null && f8.changesPerSecond >= 12 && f8.durationSec > 2.9);
   check('brightness: black is 0, white is 1, mid grey is about 0.22', relativeLuminance(0, 0, 0) === 0 && Math.abs(relativeLuminance(255, 255, 255) - 1) < 1e-9 && Math.abs(relativeLuminance(128, 128, 128) - 0.2159) < 0.002);
 
@@ -360,7 +366,7 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
   const on = (u, id) => pg(u).custom.filter((f) => f.id === id);
   const rec = (u) => (pg(u).hearing.analysed || [])[0] || {};
   const txt = (fs_) => fs_.flatMap((f) => f.elements.map((e) => `${e.selector} ${e.note || ''}`)).join('\n');
-  check('listening: the run records that the speech checker was on, which model, and how much it listened to', sr.crawl.senses.asr === 'on' && sr.crawl.senses.asrModel === 'whisper-tiny.en' && sr.crawl.senses.mediaListenedTo === 3 && sr.crawl.senses.hearing === 13, JSON.stringify(sr.crawl.senses));
+  check('listening: the run records that the speech checker was on, which model, and how much it listened to', sr.crawl.senses.asr === 'on' && sr.crawl.senses.asrModel === 'whisper-tiny.en' && sr.crawl.senses.mediaListenedTo === 3 && sr.crawl.senses.hearing === 20, JSON.stringify(sr.crawl.senses));
   check('listening: it is off by default (the main crawl listened to nothing)', results.crawl.senses.asr === 'off' && results.pages.every((p) => !(p.hearing && p.hearing.analysed)));
 
   const g = rec('/captions-good.html');
@@ -407,6 +413,41 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
   const skipped = lim.pages.map((p) => (p.hearing.analysed || [])[0]).filter((a) => a && a.skipped);
   check('limit on how many files are listened to: the second is skipped, with the reason', lim.crawl.senses.mediaListenedTo === 1 && skipped.length === 1 && /limit/.test(skipped[0].skipped), JSON.stringify(skipped));
   server4.close();
+}
+
+// hearing: flashing, watched on real pages
+{
+  const sr = await readJson(outSight);
+  const pg = (u) => sr.pages.find((p) => pathOf(p.url) === u);
+  const fl = (u) => (pg(u).hearing && pg(u).hearing.flash) || {};
+  const found = (u) => pg(u).custom.filter((f) => f.id === 'flashing-content');
+  const bad = fl('/flash-bad.html');
+  check('flashing: a page that flashes 8 times a second is a Critical finding with the numbers', found('/flash-bad.html').length === 1 && found('/flash-bad.html')[0].severity === 'Critical' && bad.flagged && bad.changesPerSecond >= 10 && bad.reliable, JSON.stringify(bad));
+  check('flashing: the finding says how many changes, when, and how much of the screen, and is honest that it is an approximation', /brightness changes in one second/.test(JSON.stringify(found('/flash-bad.html'))) && /approximation/.test(found('/flash-bad.html')[0].detail));
+  const calmPages = ['/flash-slow.html', '/flash-small.html', '/flash-fade.html', '/flash-carousel.html', '/flash-bright.html', '/flash-calm.html'];
+  check('flashing: two flashes a second, a small box flashing fast, a smooth fade, a slideshow and two very bright shades are NOT flagged, and none is even suspect', calmPages.every((u) => found(u).length === 0 && fl(u).flagged === false && fl(u).suspect === false && fl(u).reliable === true), calmPages.map((u) => u.slice(1, 12) + ':' + JSON.stringify([fl(u).flagged, fl(u).reliable, fl(u).changesPerSecond])).join(' '));
+  check('flashing: the small box still counts as flashing for the numbers but is under the area line', fl('/flash-small.html').areaMax < 0.1 && fl('/flash-small.html').areaMax > 0, String(fl('/flash-small.html').areaMax));
+  check('flashing: a page that does not move is recognised as still, not as a failed capture', fl('/flash-calm.html').static === true && fl('/flash-calm.html').reliable === true);
+  check('flashing: the capture rate is recorded, and it is what the method can do (about 15 a second)', bad.fps >= 10 && bad.fps <= 40, `${bad.fps} fps, ${bad.frames} frames`);
+  check('flashing: no page in this run came back "could not be checked"', sr.pages.every((p) => !p.custom.some((f) => f.id === 'flash-check-unclear')), sr.pages.filter((p) => p.custom.some((f) => f.id === 'flash-check-unclear')).map((p) => pathOf(p.url)).join());
+  check('flashing: pages that were resized and photographed (the sight pass) are not mistaken for flashing, because the watching happens first', ['/colours.html', '/contrast-image.html', '/target.html', '/ocr.html', '/reading-golden.html'].every((u) => found(u).length === 0 && fl(u).flagged === false), ['/colours.html', '/contrast-image.html', '/target.html', '/ocr.html', '/reading-golden.html'].map((u) => u.slice(1, 8) + ':' + JSON.stringify(fl(u).flagged)).join(' '));
+  check('flashing: it is off by default, and takes about 3 seconds when on', results.pages.every((p) => !(p.hearing && p.hearing.flash)) && sr.pages.filter((p) => p.timing.flash).every((p) => p.timing.flash > 2500 && p.timing.flash < 9000), sr.pages.map((p) => p.timing.flash).filter(Boolean).join(','));
+  check('flashing: results.json carries the figures but no picture data', !JSON.stringify(sr).includes('b64') && !JSON.stringify(sr).includes('/9j/'));
+  // never throws
+  let bz5; for (const a of [{ channel: 'chrome' }, {}]) { try { bz5 = await chromium.launch({ args: ['--no-sandbox'], ...a }); break; } catch { /* try next */ } }
+  const p5 = await (await bz5.newContext()).newPage(); await p5.close();
+  const dead = await captureFlash(p5, { seconds: 1 });
+  check('flashing: watching a page that has gone away answers "could not be watched" and does not throw', dead.reliable === false && /could not be watched/.test(dead.note), JSON.stringify(dead));
+  await bz5.close();
+  // the findings from a result
+  const ff = flashFindings({ flagged: true, reliable: true, changesPerSecond: 14, flashesPerSecond: 7, at: 0.4, areaMax: 1, durationSec: 3 }, 'https://x.org/');
+  check('flashing findings: a flagged result is one Critical finding naming the page', ff.length === 1 && ff[0].id === 'flashing-content' && ff[0].severity === 'Critical' && ff[0].url === 'https://x.org/' && ff[0].elements[0].selector === 'html');
+  const fu = flashFindings({ flagged: false, reliable: false, note: 'Frames were captured too slowly to rule out fast flashing.' }, 'https://x.org/');
+  check('flashing findings: an unreliable result is an advisory (a person decides), never "all clear"', fu.length === 1 && fu[0].id === 'flash-check-unclear' && fu[0].advisory === true);
+  const sus = flashFindings({ flagged: false, suspect: true, reliable: true, note: 'The page changes brightness quickly (6 times in one second). That is close enough to the limit that a person should look at it.' }, 'https://x.org/');
+  check('flashing findings: a suspect result is an advisory that says why, never silence', sus.length === 1 && sus[0].id === 'flash-check-unclear' && sus[0].advisory === true && /quickly/.test(sus[0].elements[0].note));
+  check('flashing findings: a clear result gives nothing', flashFindings({ flagged: false, reliable: true }, 'https://x.org/').length === 0);
+  check('flashing and captions have plain wording, and flashing outranks everything in the top three', ['flashing-content', 'flash-check-unclear', 'captions-mismatch', 'captions-missing-parts'].every((k) => PLAIN['custom:' + k] && PLAIN['custom:' + k].fix) && topThree([{ key: 'custom:flashing-content', severity: 'Critical', pageShare: 0.1, method: 'heuristic', scope: 'page', pages: new Set(['a']), title: 'x' }, { key: 'axe:color-contrast', severity: 'High', pageShare: 1, method: 'rule', scope: 'site-wide', pages: new Set(['a']), title: 'y' }])[0].key === 'custom:flashing-content');
 }
 
 // hearing: speech recognition (real model), and what happens when it fails
@@ -605,7 +646,7 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
 {
   const sr = await readJson(outSight);
   const sampled = sr.pages.filter((p) => p.sight);
-  check('sight: exactly the first 5 of 13 pages were photographed', sr.pages.length === 13 && sampled.length === 5 && !sr.pages[5].sight, sr.pages.map((p) => !!p.sight).join(','));
+  check('sight: exactly the first 5 of 20 pages were photographed', sr.pages.length === 20 && sampled.length === 5 && !sr.pages[5].sight, sr.pages.map((p) => !!p.sight).join(','));
   check('sight: each photographed page has all 8 modes', sampled.every((p) => p.sight.modes.length === 8 && ['normal', 'zoom200', 'reflow320', 'forced-colors', 'dark', 'greyscale', 'red-green', 'blue-yellow'].every((m) => p.sight.modes.some((x) => x.mode === m))));
   const files = sampled.flatMap((p) => p.sight.modes.map((m) => path.join(outSight, m.file)));
   const sizes = await Promise.all(files.map((f) => fs.stat(f).then((s) => s.size, () => -1)));
@@ -867,7 +908,8 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
     && cmsFromSignals({ urls: ['/a.js'] }) === null);
   const tt = topThree(results.issues);
   check('top three returns at most 3, none advisory', tt.length > 0 && tt.length <= 3 && tt.every((t) => t.severity !== 'Advisory'));
-  check('top three is ordered by score', tt.every((t, i) => i === 0 || tt[i - 1].score >= t.score));
+  const urgent = (k) => ['custom:flashing-content', 'custom:keyboard-trap'].includes(k);
+  check('top three: flashing and keyboard traps lead, then everything else by score', tt.every((t, i) => i === 0 || urgent(tt[i - 1].key) > urgent(t.key) || (urgent(tt[i - 1].key) === urgent(t.key) && tt[i - 1].score >= t.score)));
   // one shared cause on every page must not beat a Critical problem just because it has more elements
   const fake = (key, severity, share, method = 'rule') => ({ key, severity, pageShare: share, method, scope: 'page', pages: new Set(['a']), title: key });
   const order = topThree([fake('custom:x', 'High', 1, 'heuristic'), fake('axe:image-alt', 'Critical', 0.5), fake('axe:region', 'Medium', 1)]);

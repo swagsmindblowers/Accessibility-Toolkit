@@ -23,6 +23,7 @@ import { runSenses } from './senses/index.mjs';
 import { createOcr } from './senses/ocr.mjs';
 import { playHook, refineCaptionFindings } from './senses/hearing.mjs';
 import { createAsr } from './senses/asr.mjs';
+import { captureFlash, flashFindings } from './senses/flashcapture.mjs';
 import { inPageArgs } from '../scanners/evidence.mjs';
 import {
   classifyLink, pageKey, parentSections, parseRobots, parseSitemap, roundRobinBySection, sameSite, sectionOf, siteKey,
@@ -263,6 +264,10 @@ export async function runAudit(config, onEvent = () => {}) {
       }
 
       const site = siteKey(landed);
+      // Flashing is watched first, before anything resizes the window or photographs the page (those would look like flashes).
+      const deepHearing = hearingGiven < (config.senses?.hearing ?? 0);
+      if (deepHearing) hearingGiven++;
+      const flash = deepHearing && config.senses?.flash !== false ? await captureFlash(page, { seconds: config.senses?.flashSeconds ?? 3 }) : null;
       // A small picture of the page as the checker saw it, taken before any check changes the page.
       // The bytes stay in memory on the page record (`_shot`); engine/output.mjs writes them to disk.
       let shot = null;
@@ -307,11 +312,14 @@ export async function runAudit(config, onEvent = () => {}) {
       // The first N pages scanned get the heavy visual pass. Pages are picked section by section, so they span the site.
       const sight = sightGiven < (config.senses?.sight ?? 0);
       if (sight) sightGiven++;
-      const deepHearing = hearingGiven < (config.senses?.hearing ?? 0);
-      if (deepHearing) hearingGiven++;
       const sensed = await runSenses(page, { config, site, sight, axeIncomplete: axe.incomplete, ocr, deepHearing, asr, gate });
       // listening can sharpen the cheap "no captions" finding (what is said, or nothing to caption)
       if (sensed.hearing && sensed.hearing.analysed) refineCaptionFindings(custom.findings, sensed.hearing.analysed);
+      if (flash) {
+        custom.findings.push(...flashFindings(flash, page.url()));
+        if (sensed.hearing && !sensed.hearing.error) sensed.hearing.flash = flash; else sensed.hearing = { ...(sensed.hearing || {}), flash };
+        sensed.timing.flash = flash.tookMs;
+      }
       // contrast the sight pass could measure is no longer "needs a person"
       if (sensed.contrast && sensed.contrast.decidedFirstParty) {
         const e = needsReview.find((n) => n.id === 'color-contrast');
