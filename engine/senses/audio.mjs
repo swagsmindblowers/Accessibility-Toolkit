@@ -58,3 +58,16 @@ export async function decodeAudio(context, bytes, { maxSeconds = MAX_SECONDS } =
     return { error: /decode|EncodingError|unable/i.test(m) ? 'this is not audio the browser can read, or it has no sound track' : m.split('\n')[0] };
   } finally { await Promise.race([page.close().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]); }
 }
+
+// Fetches a small text file such as a caption file. Returns { text } or { error }. Never throws.
+export async function fetchText(context, url, { maxBytes = 2 * 1024 * 1024, timeout = 15000 } = {}) {
+  try {
+    const u = new URL(url);
+    if (!/^https?:$/.test(u.protocol)) return { error: 'not a web address' };
+    const res = await context.request.get(u.href, { timeout });
+    if (!res.ok()) return { error: `the server answered ${res.status()}` };
+    const body = await res.body();
+    if (body.length > maxBytes) return { error: 'the file is too large' };
+    return { text: body.toString('utf8') };
+  } catch (e) { return { error: String(e.message || e).split('\n')[0] }; }
+}

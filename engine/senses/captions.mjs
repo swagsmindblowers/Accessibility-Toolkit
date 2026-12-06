@@ -126,3 +126,17 @@ export function looksLikeSpeech(words, { minWords = 8 } = {}) {
   if (stock / toks.length > 0.7) return false;                          // almost nothing but filler and sign-off phrases
   return true;
 }
+
+// ---- word times to caption-sized pieces ----
+// words: [{ text, start, end }] -> [{ text, start, end }], breaking at sentence ends, long pauses, or about 14 words.
+export function wordsToChunks(words, { maxWords = 14, maxGap = 1.2 } = {}) {
+  const chunks = []; let cur = [];
+  const flush = () => { if (cur.length) { chunks.push({ text: cur.map((w) => w.text).join(' '), start: cur[0].start, end: cur[cur.length - 1].end }); cur = []; } };
+  for (const w of words) {
+    if (cur.length && w.start - cur[cur.length - 1].end > maxGap) flush();
+    cur.push(w);
+    if (/[.?!]["')\]]*$/.test(w.text) || cur.length >= maxWords) flush();
+  }
+  flush();
+  return chunks;
+}

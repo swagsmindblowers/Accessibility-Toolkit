@@ -5,6 +5,7 @@
 //   target: 'https://example.org'        start address (crawl mode), or
 //   urls: ['https://...', ...]           explicit list (no crawling),
 //   maxPages = 12, delay = 500 (ms), sitemap = false, keepQuery = false, debug = false,
+//   senses = { reading: true, sight: 0, hearing: 0, media: 3 }   hearing = how many pages get the deep listening pass, media = how many files to transcribe in all,
 //   senses = { reading: true, sight: 0 }   sight = how many pages get the visual renders (zoom, colours, and so on),
 //   screenshots = false (keep a small JPEG of each page in memory as page._shot),
 //   chromePath, noSandbox, signal (AbortSignal to cancel)
@@ -20,7 +21,8 @@ import { enrichPages, SCHEMA_VERSION } from './enrich.mjs';
 import { collectCmsSignals, cmsFromSignals } from './plain.mjs';
 import { runSenses } from './senses/index.mjs';
 import { createOcr } from './senses/ocr.mjs';
-import { playHook } from './senses/hearing.mjs';
+import { playHook, refineCaptionFindings } from './senses/hearing.mjs';
+import { createAsr } from './senses/asr.mjs';
 import { inPageArgs } from '../scanners/evidence.mjs';
 import {
   classifyLink, pageKey, parentSections, parseRobots, parseSitemap, roundRobinBySection, sameSite, sectionOf, siteKey,
@@ -62,6 +64,7 @@ export async function runAudit(config, onEvent = () => {}) {
     throw err;
   }
   let ocrToClose = null;
+  let asrToClose = null;
   try {
   const context = await browser.newContext({
     viewport: { width: 1280, height: 800 },
@@ -70,6 +73,14 @@ export async function runAudit(config, onEvent = () => {}) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     // Records any attempt by a page to start audio or video by itself, before the page's own scripts run.
     await context.addInitScript(playHook);
+    // Listening to media (offline speech recognition). Only used on the pages chosen for the deep pass. If it cannot start, carry on without it.
+    let asr = null;
+    let asrState = 'off';
+    const mediaLimit = config.senses?.media ?? 3;
+    if ((config.senses?.hearing ?? 0) > 0 && config.senses?.asr !== false) {
+      try { asr = await createAsr({ model: config.senses?.asrModel, root: config._asrRoot, workerFile: config._asrWorker, startTimeout: config._asrStartTimeout ?? 90000, mediaLimit }); asrToClose = asr; asrState = 'on'; }
+      catch (e) { asrState = 'unavailable'; onEvent({ type: 'log', message: `  speech checking is not available (${e.message})` }); }
+    }
     // Reading words inside pictures (offline OCR). Only used on photographed pages. If it cannot start, carry on without it.
     let ocr = null;
     let ocrState = 'off';
@@ -204,6 +215,7 @@ export async function runAudit(config, onEvent = () => {}) {
     if (at > now) await sleep(at - now);
   };
   let sightGiven = 0;
+  let hearingGiven = 0;
   let startedCount = 0;
   let seq = 0;
   const scanOne = async (entry) => {
@@ -295,7 +307,11 @@ export async function runAudit(config, onEvent = () => {}) {
       // The first N pages scanned get the heavy visual pass. Pages are picked section by section, so they span the site.
       const sight = sightGiven < (config.senses?.sight ?? 0);
       if (sight) sightGiven++;
-      const sensed = await runSenses(page, { config, site, sight, axeIncomplete: axe.incomplete, ocr });
+      const deepHearing = hearingGiven < (config.senses?.hearing ?? 0);
+      if (deepHearing) hearingGiven++;
+      const sensed = await runSenses(page, { config, site, sight, axeIncomplete: axe.incomplete, ocr, deepHearing, asr, gate });
+      // listening can sharpen the cheap "no captions" finding (what is said, or nothing to caption)
+      if (sensed.hearing && sensed.hearing.analysed) refineCaptionFindings(custom.findings, sensed.hearing.analysed);
       // contrast the sight pass could measure is no longer "needs a person"
       if (sensed.contrast && sensed.contrast.decidedFirstParty) {
         const e = needsReview.find((n) => n.id === 'color-contrast');
@@ -313,7 +329,7 @@ export async function runAudit(config, onEvent = () => {}) {
         axe: { violations, needsReview, needsReviewThirdParty, passes: axe.passes.length },
         custom: custom.findings, thirdParty,
         meta: { ...custom.meta, cms: cmsFromSignals(await page.evaluate(collectCmsSignals)), ...(sensed.contrast ? { contrast: sensed.contrast } : {}), ...(sensed.ocr ? { ocr: sensed.ocr } : {}) },
-        reading: sensed.reading, hearing: sensed.hearing, timing: sensed.timing, _renders: sensed.renders,
+        reading: sensed.reading, hearing: sensed.hearing, timing: sensed.timing, _renders: sensed.renders, _drafts: sensed.drafts,
       });
       onEvent({ type: 'page-done', index: pages.length, url: landed });
     } catch (e) {
@@ -368,7 +384,8 @@ export async function runAudit(config, onEvent = () => {}) {
     // how long the audit took, so estimates can come from measurements
     elapsedSeconds: Math.round((Date.now() - t0) / 1000), secondsPerPage: pages.length ? +(((Date.now() - t0) / 1000) / pages.length).toFixed(1) : null,
     // which senses ran: reading always; sight on this many pages; picture text reading on, off, or unavailable on this machine
-    senses: { reading: config.senses?.reading !== false, sight: config.senses?.sight ?? 0, ocr: ocrState, picturesRead: ocr ? 40 - ocr.budget.left : 0 },
+    senses: { reading: config.senses?.reading !== false, sight: config.senses?.sight ?? 0, ocr: ocrState, picturesRead: ocr ? 40 - ocr.budget.left : 0,
+      hearing: config.senses?.hearing ?? 0, asr: asrState, asrModel: asr ? asr.model : null, mediaListenedTo: asr ? mediaLimit - asr.budget.left : 0 },
   };
 
   // the platform most pages point to (null if none could be recognised)
@@ -378,6 +395,7 @@ export async function runAudit(config, onEvent = () => {}) {
   return { schema: SCHEMA_VERSION, cms, target, started, cancelled: !!(signal && signal.aborted), crawl, pages, issues, thirdPartyIssues };
   } finally {
     if (ocrToClose) await ocrToClose.terminate().catch(() => {});
+    if (asrToClose) await asrToClose.terminate().catch(() => {});
     await browser.close();
   }
 

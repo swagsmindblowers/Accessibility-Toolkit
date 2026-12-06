@@ -4,6 +4,8 @@
 import { makeEmitter } from './emit.mjs';
 import { inPageArgs } from '../../scanners/evidence.mjs';
 import { embedInfo, mediaLinkKind } from './embeds.mjs';
+import { fetchMedia, decodeAudio, fetchText } from './audio.mjs';
+import { looksLikeSpeech, normaliseWords, parseCaptions, captionWords, wordDifference, uncoveredSpeech, worstCues, wordsToChunks, toVtt, toText } from './captions.mjs';
 
 // Added to every page before it loads. Chrome run by a tool refuses to autoplay with sound, which would hide the problem, so
 // instead of watching whether sound came out we record that the page TRIED to play something with nobody asking.
@@ -141,4 +143,111 @@ export async function mediaInventory(page, { site }) {
       f.noDescription.slice(0, 5), `${f.noDescription.length} video${f.noDescription.length === 1 ? '' : 's'} with no audio description. If the pictures show something the speech does not say (text on screen, actions, who is speaking), a person needs to decide whether a description is needed.`);
   }
   return { findings, thirdParty, media };
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// The deeper part: listen to the media and compare it with its captions (sampled pages only)
+// ---------------------------------------------------------------------------------------------------------------
+export const MISMATCH_AT = 0.35;      // difference between captions and speech that is reported (the recogniser itself is within about 0.15)
+export const MISSING_AT = 0.3;        // share of spoken words with no caption that is reported
+export const MIN_STRETCH_WORDS = 8;   // and the missing part must be a real stretch of speech, not a stray word
+
+// Pure: compare caption cues with timed speech. Returns the figures, and the findings' evidence text when they are over the lines.
+export function compareCaptions(cues, words, analysedSeconds) {
+  const inWindow = cues.filter((c) => c.start < analysedSeconds + 1);
+  const cov = uncoveredSpeech(words, inWindow, 1);
+  const covered = words.filter((w) => inWindow.some((c) => w.start >= c.start - 1 && w.start <= c.end + 1));
+  const diff = wordDifference(normaliseWords(covered.map((w) => w.text).join(' ')), captionWords(inWindow));
+  const longestGap = cov.stretches.slice().sort((a, b) => b.words - a.words)[0];
+  const missing = cov.share > MISSING_AT && longestGap && longestGap.words >= MIN_STRETCH_WORDS;
+  const mismatch = !missing && inWindow.length > 0 && diff > MISMATCH_AT;
+  return { cues: inWindow.length, difference: +diff.toFixed(2), uncoveredShare: +cov.share.toFixed(2), uncoveredWords: cov.uncovered, spokenWords: cov.total,
+    stretches: cov.stretches.slice(0, 3).map((x) => ({ start: +x.start.toFixed(1), end: +x.end.toFixed(1), words: x.words })),
+    worst: worstCues(inWindow, words, 2).map((w) => ({ at: +w.start.toFixed(1), caption: w.caption.slice(0, 120), heard: w.heard.slice(0, 120) })), missing: !!missing, mismatch };
+}
+
+const pct = (x) => `${Math.round(x * 100)}%`;
+const excerpt = (words, n = 25) => words.slice(0, n).map((w) => w.text).join(' ');
+
+// Chooses which media to listen to. Only files the page itself plays: never embedded players, never script-made sounds.
+export function chooseMedia(media, { max = 2 } = {}) {
+  const seen = new Set();
+  return media.filter((m) => (m.source === 'element' || m.source === 'link') && /^https?:/i.test(m.src) && !seen.has(m.src) && seen.add(m.src))
+    .sort((a, b) => (b.kind === 'video') - (a.kind === 'video') || (b.captions === true) - (a.captions === true)).slice(0, max);
+}
+
+// context: the browser context. asr: from createAsr(), with .cache (a Map) and .budget. Returns what to add to the page.
+export async function analyseMedia({ context, media, asr, lang = '', gate = async () => {}, maxPerPage = 2, pageUrl }) {
+  const analysed = []; const drafts = []; const items = { mismatch: [], missing: [] };
+  const chosen = chooseMedia(media, { max: maxPerPage });
+  const english = !lang || /^en([-_]|$)/i.test(lang);
+  for (const m of chosen) {
+    const rec = { src: m.src, kind: m.kind, source: m.source, selector: m.selector };
+    analysed.push(rec);
+    if (!english) { rec.skipped = `the page is in ${lang} and the speech checker only knows English`; continue; }
+    if (!asr) { rec.skipped = 'speech checking is not available on this computer'; continue; }
+    let got = asr.cache.get(m.src);
+    if (got) rec.cached = true;
+    else {
+      if (asr.budget.left <= 0) { rec.skipped = 'the limit for this check was reached, so this one was not listened to'; continue; }
+      await gate();
+      const f = await fetchMedia(context, m.src);
+      if (f.error) { rec.skipped = `could not be fetched: ${f.error}`; continue; }
+      const d = await decodeAudio(context, f.bytes);
+      if (d.error) { rec.skipped = d.error; continue; }
+      let r;
+      try { r = await asr.transcribe(d.samples); } catch (e) { rec.skipped = `could not be transcribed: ${e.message}`; continue; }
+      asr.budget.left--;
+      got = { seconds: d.seconds, fullSeconds: d.fullSeconds, text: r.text, words: r.words, took: r.took };
+      asr.cache.set(m.src, got);
+    }
+    const speech = looksLikeSpeech(got.words);
+    Object.assign(rec, { seconds: +got.seconds.toFixed(1), fullSeconds: +got.fullSeconds.toFixed(1), truncated: got.fullSeconds > got.seconds + 0.5, speech,
+      wordCount: speech ? got.words.length : 0, tookMs: got.took, speedFactor: got.took ? +(got.seconds / (got.took / 1000)).toFixed(1) : null });
+    if (!speech) continue;
+    rec.excerpt = excerpt(got.words);
+    const chunks = wordsToChunks(got.words);
+    drafts.push({ src: m.src, vtt: toVtt(chunks), txt: toText(chunks), recIndex: analysed.length - 1 });
+
+    if (m.captionTracks && m.captionTracks.length) {
+      const track = m.captionTracks.find((t) => /^en/i.test(t.lang)) || m.captionTracks[0];
+      const t = await fetchText(context, track.src);
+      const cues = t.error ? [] : parseCaptions(t.text);
+      if (!cues.length) { rec.captions = { tracks: m.captionTracks.length, read: false, note: t.error ? `the caption file could not be fetched: ${t.error}` : 'the caption file has no readable captions' }; continue; }
+      const c = compareCaptions(cues, got.words, got.seconds);
+      rec.captions = { tracks: m.captionTracks.length, read: true, ...c };
+      const item = { selector: m.selector, html: m.html };
+      if (c.mismatch) items.mismatch.push({ ...item, note: `the captions differ from the speech by about ${pct(c.difference)}${c.worst[0] ? `. At ${c.worst[0].at} seconds the caption says "${c.worst[0].caption}" but the speech sounds like "${c.worst[0].heard}"` : ''}` });
+      if (c.missing) items.missing.push({ ...item, note: `${c.uncoveredWords} of ${c.spokenWords} spoken words (${pct(c.uncoveredShare)}) have no caption${c.stretches[0] ? `, for example from ${c.stretches[0].start} to ${c.stretches[0].end} seconds` : ''}` });
+    }
+  }
+  const pageUrlNow = pageUrl;
+  const { findings, thirdParty, emit } = makeEmitter(pageUrlNow);
+  const pk = (list) => ({ first: { count: list.length, items: list.slice(0, 5) }, third: { count: 0, items: [] } });
+  emit({ id: 'captions-mismatch', title: 'Captions that do not match what is said', severity: 'High', personas: ['deaf', 'cognitive'], wcag: ['1.2.2'] }, pk(items.mismatch),
+    (s) => `${s.count} video${s.count === 1 ? '' : 's'} where the captions differ a lot from the speech. A computer listened, so this is an estimate. Please watch it with the captions on.`);
+  emit({ id: 'captions-missing-parts', title: 'Stretches of speech with no captions', severity: 'High', personas: ['deaf', 'cognitive'], wcag: ['1.2.2'] }, pk(items.missing),
+    (s) => `${s.count} video${s.count === 1 ? '' : 's'} where part of the speech has no caption. A computer listened, so this is an estimate. Please watch it with the captions on.`);
+  return { analysed, drafts, findings, thirdParty };
+}
+
+// Pure: sharpen the cheap "video with no captions" finding using what the deeper listening learned.
+// A video with speech gets a note saying what is said. A silent one is taken off the list, because there is nothing to caption.
+export function refineCaptionFindings(findings, analysed) {
+  const byEl = new Map(analysed.filter((a) => a.selector).map((a) => [a.selector, a]));
+  let silent = 0;
+  for (let i = findings.length - 1; i >= 0; i--) {
+    const f = findings[i];
+    if (f.id !== 'video-no-captions-track') continue;
+    f.elements = f.elements.filter((e) => {
+      const a = byEl.get(e.selector);
+      if (!a || a.skipped) return true;
+      if (a.speech === false) { f.count = Math.max(0, (f.count || 1) - 1); silent++; return false; }
+      if (a.speech && a.excerpt) e.note = `speech found (${a.wordCount} words), for example: "${a.excerpt}". A draft transcript is saved in the transcripts folder`;
+      return true;
+    });
+    if (f.count <= 0 || !f.elements.length && f.count <= 0) findings.splice(i, 1);
+  }
+  return { silent };
 }

@@ -1,13 +1,13 @@
 // Runs the senses for one page and returns what to add to that page's record.
 // Each sense is timed, so the app's time estimates come from measurements and not guesses.
 import { captureReading, readingChecks } from './reading.mjs';
-import { mediaInventory } from './hearing.mjs';
+import { mediaInventory, analyseMedia } from './hearing.mjs';
 import { renderModes, cheapSightChecks, targetSizeCheck, contrastOverImages, contrastTargetsFrom, ocrImages } from './sight.mjs';
 
 // config.senses = { reading: true, sight: N }  (sight is how many pages get the heavier visual pass; added next)
-export async function runSenses(page, { config = {}, site, sight = false, axeIncomplete = [], ocr = null } = {}) {
+export async function runSenses(page, { config = {}, site, sight = false, axeIncomplete = [], ocr = null, deepHearing = false, asr = null, gate } = {}) {
   const senses = config.senses || {};
-  const out = { reading: null, renders: null, findings: [], thirdParty: [], timing: {}, contrast: null, ocr: null, hearing: null };
+  const out = { reading: null, renders: null, findings: [], thirdParty: [], timing: {}, contrast: null, ocr: null, hearing: null, drafts: [] };
   if (senses.reading !== false) {
     const t = Date.now();
     try {
@@ -29,6 +29,17 @@ export async function runSenses(page, { config = {}, site, sight = false, axeInc
       const h = await mediaInventory(page, { site });
       out.findings.push(...h.findings); out.thirdParty.push(...h.thirdParty);
       out.hearing = { media: h.media };
+      // Sampled pages: listen to the media the page itself plays and compare it with its captions.
+      if (deepHearing && h.media.length) {
+        const t2 = Date.now();
+        try {
+          const lang = await page.evaluate(() => document.documentElement.getAttribute('lang') || '');
+          const d = await analyseMedia({ context: page.context(), media: h.media, asr, lang, gate, pageUrl: page.url() });
+          out.findings.push(...d.findings); out.thirdParty.push(...d.thirdParty);
+          out.hearing.analysed = d.analysed; out.drafts = d.drafts;
+        } catch (e) { out.hearing.analysed = []; out.hearing.deepError = e.message; }
+        out.timing.hearingDeep = Date.now() - t2;
+      }
     } catch (e) { out.hearing = { error: e.message }; }
     out.timing.hearing = Date.now() - t;
   }

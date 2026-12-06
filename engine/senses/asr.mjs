@@ -42,7 +42,7 @@ const withTimeout = (promise, ms, what) => {
 export const transcribeLimit = (seconds) => 30000 + seconds * 4000;
 
 // options: model, root, startTimeout (ms), workerFile (tests only)
-export async function createAsr({ model = DEFAULT_MODEL, root, startTimeout = 90000, workerFile } = {}) {
+export async function createAsr({ model = DEFAULT_MODEL, root, startTimeout = 90000, workerFile, mediaLimit = 3 } = {}) {
   const modelsDir = preflightAsr({ model, root });
   const file = workerFile || unpacked(path.join(here, 'asr-worker.mjs'));
   const worker = new Worker(pathToFileURL(file), { workerData: { modelsDir, model } });
@@ -83,5 +83,5 @@ export async function createAsr({ model = DEFAULT_MODEL, root, startTimeout = 90
     return withTimeout(p, limit, 'transcribing').then((m) => ({ text: m.text, words: m.words, seconds: +seconds.toFixed(1), took: Date.now() - t0 }),
       (e) => { if (/took longer/.test(e.message)) die(e.message); throw e; });
   };
-  return { transcribe, terminate: () => { die('stopped'); return worker.terminate().catch(() => {}); }, isDead: () => !!dead, model, budget: { left: 3 } };
+  return { transcribe, terminate: () => { die('stopped'); return worker.terminate().catch(() => {}); }, isDead: () => !!dead, model, budget: { left: mediaLimit }, cache: new Map() };
 }

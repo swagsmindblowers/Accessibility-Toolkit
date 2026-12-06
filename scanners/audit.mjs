@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Command-line front end for developers. The engine itself lives in engine/index.mjs.
 // Usage: node scanners/audit.mjs <url> [--max-pages 12] [--out out] [--delay 500]
-//          [--sitemap] [--keep-query] [--debug] [--concurrency 1] [--screenshots] [--sight 0]
+//          [--sitemap] [--keep-query] [--debug] [--concurrency 1] [--screenshots] [--sight 0] [--hearing 0] [--media 3]
 //        node scanners/audit.mjs --urls urls.txt [--out out]
 // Env:   A11Y_NO_SANDBOX=1 (needed when running as root in a container)
 //        A11Y_CHROME_PATH=/path/to/chrome (optional)
@@ -32,7 +32,7 @@ if (!urls && !target) { console.error(USAGE); process.exit(1); }
 const config = {
   target, urls, debug: flag('debug'), keepQuery: flag('keep-query'), sitemap: flag('sitemap'),
   delay: +opt('delay', 500), concurrency: +opt('concurrency', 1), screenshots: flag('screenshots'),
-  senses: { reading: true, sight: +opt('sight', 0) },
+  senses: { reading: true, sight: +opt('sight', 0), hearing: +opt('hearing', 0), media: +opt('media', 3) },
 };
 if (args.includes('--max-pages')) config.maxPages = +opt('max-pages', 12);
 

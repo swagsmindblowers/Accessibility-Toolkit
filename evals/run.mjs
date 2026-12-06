@@ -9,6 +9,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { analyseMedia, compareCaptions, chooseMedia, refineCaptionFindings } from '../engine/senses/hearing.mjs';
+import { wordsToChunks } from '../engine/senses/captions.mjs';
 import { createAsr, preflightAsr, transcribeLimit } from '../engine/senses/asr.mjs';
 import { fetchMedia, decodeAudio } from '../engine/senses/audio.mjs';
 import { looksLikeSpeech, normaliseWords, wordDifference, parseCaptions, captionWords, uncoveredSpeech, worstCues, toVtt, toText, DRAFT_NOTE } from '../engine/senses/captions.mjs';
@@ -64,13 +66,13 @@ const outList = path.join(here, '..', 'out-eval-urls');
 const outSight = path.join(here, '..', 'out-eval-sight');
 const sightList = path.join(here, '..', 'out-eval-sight.txt');
 const listFile = path.join(here, '..', 'out-eval-urls.txt');
-await fs.writeFile(sightList, ['colours', 'contrast-image', 'target', 'ocr', 'reading-golden', 'short'].map((n) => `${ORIGIN()}/${n}.html`).join('\n') + '\n');
+await fs.writeFile(sightList, ['colours', 'contrast-image', 'target', 'ocr', 'reading-golden', 'short', 'captions-good', 'captions-wrong', 'captions-partial', 'captions-none', 'captions-silent', 'captions-french', 'captions-link'].map((n) => `${ORIGIN()}/${n}.html`).join('\n') + '\n');
 await fs.writeFile(listFile, `# explicit list\n${ORIGIN()}/short.html\n\n${ORIGIN()}/search.html?q=a\n${ORIGIN()}/search.html?q=b\n`);
 
 let code = await run([ORIGIN() + '/', '--sitemap', '--max-pages', '45', '--screenshots'], outCrawl);
 if (code === 0) code = await run([ORIGIN() + '/', '--keep-query', '--max-pages', '45', '--concurrency', '3'], outKeep);
 if (code === 0) code = await run(['--urls', listFile], outList);
-if (code === 0) code = await run(['--urls', sightList, '--screenshots', '--sight', '5'], outSight);
+if (code === 0) code = await run(['--urls', sightList, '--screenshots', '--sight', '5', '--hearing', '13', '--media', '6'], outSight);
 if (code === 0) code = await run([ORIGIN() + '/', '--max-pages', '2'], outOrder);
 server.close();
 if (code !== 0) process.exit(code);
@@ -315,6 +317,98 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
   check('media links: audio and video files are told apart by their extension, ignoring the query and case', mediaLinkKind('/a/talk.mp3?x=1') === 'audio' && mediaLinkKind('/v/clip.MP4') === 'video' && mediaLinkKind('/page.html') === null && mediaLinkKind('https://x.org/a.m4a#t=5') === 'audio');
 }
 
+// hearing: comparing captions with speech
+{
+  const T = (t, s, e) => ({ text: t, start: s, end: e });
+  const words = [T('And', 0.8, 1.1), T('so', 1.1, 1.5), T('my', 1.5, 1.8), T('fellow', 1.8, 2.2), T('Americans', 2.2, 3.9), T('ask', 3.9, 4.6), T('not', 4.6, 5.7), T('what', 5.7, 6), T('your', 6, 6.4), T('country', 6.4, 6.8), T('can', 6.8, 7), T('do', 7, 7.2), T('for', 7.2, 7.7), T('you', 8.2, 8.3), T('ask', 8.7, 8.9), T('what', 8.9, 9.3), T('you', 9.3, 9.5), T('can', 9.5, 9.7), T('do', 9.7, 9.9), T('for', 9.9, 10.2), T('your', 10.2, 10.6), T('country.', 10.6, 10.7)];
+  const cue = (s, e, text) => ({ start: s, end: e, text });
+  const good = [cue(0.7, 4.2, 'And so, my fellow Americans,'), cue(4.2, 8.4, 'ask not what your country can do for you,'), cue(8.4, 11, 'ask what you can do for your country.')];
+  const g = compareCaptions(good, words, 11);
+  check('captions vs speech: accurate captions are within the noise (difference under 0.15, nothing missing, nothing flagged)', g.difference < 0.15 && g.uncoveredShare < 0.1 && !g.mismatch && !g.missing, JSON.stringify(g));
+  const wrong = [cue(0.7, 4.2, 'Welcome to our spring newsletter and thank you for reading'), cue(4.2, 8.4, 'this month we are baking banana bread with oats and honey'), cue(8.4, 11, 'see you all next month for many more simple recipes')];
+  const w = compareCaptions(wrong, words, 11);
+  check('captions vs speech: captions about something else are a mismatch, with an example', w.mismatch && !w.missing && w.difference > 0.8 && w.worst.length >= 1 && /banana|newsletter|recipes/.test(w.worst[0].caption), JSON.stringify(w));
+  const part = compareCaptions([good[0]], words, 11);
+  check('captions vs speech: captions that stop early are "missing parts" (a real stretch), not a mismatch', part.missing && !part.mismatch && part.uncoveredShare > 0.5 && part.stretches[0].words >= 8, JSON.stringify(part));
+  const stray = compareCaptions(good.slice(0, 3), [...words, T('hello', 30, 30.5)], 31);
+  check('captions vs speech: one stray uncaptioned word is not "missing parts"', !stray.missing, JSON.stringify({ share: stray.uncoveredShare, stretches: stray.stretches }));
+  const edge = compareCaptions([cue(0.7, 11, 'And so my fellow Americans ask not what your country can do for you ask what you can do for your nation')], words, 11);
+  check('captions vs speech: one different word in twenty-two is not a mismatch', !edge.mismatch && edge.difference < 0.15, JSON.stringify(edge));
+  check('captions vs speech: only the part of the file that was listened to is compared (cues beyond 3 minutes are ignored)', compareCaptions([...good, cue(500, 510, 'a long way into the file where nobody listened')], words, 11).cues === 3);
+  const med = [
+    { source: 'element', kind: 'audio', src: 'https://x.org/a.mp3', captions: null, selector: 'a' }, { source: 'element', kind: 'video', src: 'https://x.org/v1.mp4', captions: false, selector: 'v1' },
+    { source: 'element', kind: 'video', src: 'https://x.org/v2.mp4', captions: true, selector: 'v2' }, { source: 'embed', kind: 'video', src: 'https://www.youtube.com/embed/x', selector: 'yt' },
+    { source: 'script', kind: 'audio', src: 'https://x.org/click.mp3', selector: 's' }, { source: 'element', kind: 'video', src: 'https://x.org/v2.mp4', captions: true, selector: 'dup' },
+    { source: 'link', kind: 'audio', src: 'file:///etc/passwd', selector: 'bad' }, { source: 'link', kind: 'audio', src: 'https://x.org/l.mp3', selector: 'l' }];
+  check('which media get listened to: only the page\'s own files, never embedded players or script sounds, each address once', chooseMedia(med, { max: 10 }).map((m) => m.selector).join() === 'v2,v1,a,l', chooseMedia(med, { max: 10 }).map((m) => m.selector).join());
+  check('which media get listened to: videos with captions first, and the page limit is respected', chooseMedia(med, { max: 2 }).map((m) => m.selector).join() === 'v2,v1');
+  const finds = () => [{ id: 'video-no-captions-track', count: 3, elements: [{ selector: 'v1', html: '' }, { selector: 'v2', html: '' }, { selector: 'v3', html: '' }], detail: '' }, { id: 'other', count: 1, elements: [] }];
+  let fl = finds();
+  const rf = refineCaptionFindings(fl, [{ selector: 'v1', speech: true, wordCount: 22, excerpt: 'And so my fellow' }, { selector: 'v2', speech: false }, { selector: 'v3', skipped: 'could not be fetched' }]);
+  check('refining "no captions": a video with speech gets a note, a silent one is dropped, one not checked is left as it was', rf.silent === 1 && fl[0].count === 2 && fl[0].elements.length === 2 && /speech found \(22 words\).*And so my fellow/.test(fl[0].elements[0].note) && !fl[0].elements[1].note);
+  fl = finds();
+  refineCaptionFindings(fl, [{ selector: 'v1', speech: false }, { selector: 'v2', speech: false }, { selector: 'v3', speech: false }]);
+  check('refining "no captions": if every video is silent the finding goes away, and other findings are untouched', fl.length === 1 && fl[0].id === 'other');
+  const ch = wordsToChunks([...words, T('Later', 20, 20.4), T('words', 20.4, 20.8)]);
+  check('draft cues: words are grouped at sentence ends, long pauses and about 14 words, keeping their times', ch.length === 3 && ch[0].start === 0.8 && ch[ch.length - 1].text === 'Later words' && ch.every((c) => c.text.split(' ').length <= 14), JSON.stringify(ch.map((c) => c.text)));
+}
+
+// hearing: listening to media on sampled pages (real model)
+{
+  const sr = await readJson(outSight);
+  const pg = (u) => sr.pages.find((p) => pathOf(p.url) === u);
+  const on = (u, id) => pg(u).custom.filter((f) => f.id === id);
+  const rec = (u) => (pg(u).hearing.analysed || [])[0] || {};
+  const txt = (fs_) => fs_.flatMap((f) => f.elements.map((e) => `${e.selector} ${e.note || ''}`)).join('\n');
+  check('listening: the run records that the speech checker was on, which model, and how much it listened to', sr.crawl.senses.asr === 'on' && sr.crawl.senses.asrModel === 'whisper-tiny.en' && sr.crawl.senses.mediaListenedTo === 3 && sr.crawl.senses.hearing === 13, JSON.stringify(sr.crawl.senses));
+  check('listening: it is off by default (the main crawl listened to nothing)', results.crawl.senses.asr === 'off' && results.pages.every((p) => !(p.hearing && p.hearing.analysed)));
+
+  const g = rec('/captions-good.html');
+  check('good captions: nothing is reported, and the figures show they match', ['captions-mismatch', 'captions-missing-parts', 'video-no-captions-track'].every((id) => on('/captions-good.html', id).length === 0) && g.captions && g.captions.read && g.captions.difference < 0.2 && g.captions.uncoveredShare < 0.15, JSON.stringify(g.captions));
+  const w = on('/captions-wrong.html', 'captions-mismatch');
+  check('wrong captions: reported as a mismatch, with what the caption says and what was heard, and labelled an estimate', w.length === 1 && /differ from the speech by about \d+%/.test(txt(w)) && /sounds like/.test(txt(w)) && /estimate/.test(w[0].detail), txt(w));
+  check('wrong captions: not also reported as missing parts', on('/captions-wrong.html', 'captions-missing-parts').length === 0);
+  const pt = on('/captions-partial.html', 'captions-missing-parts');
+  check('partial captions: reported as missing parts with how many words and where, and not as a mismatch', pt.length === 1 && /of 22 spoken words/.test(txt(pt)) && /seconds/.test(txt(pt)) && on('/captions-partial.html', 'captions-mismatch').length === 0, txt(pt));
+  const nc = on('/captions-none.html', 'video-no-captions-track');
+  check('no captions: the finding stays and now says what is spoken', nc.length === 1 && /speech found \(\d+ words\).*fellow Americans/.test(txt(nc)) && /transcripts folder/.test(txt(nc)), txt(nc));
+  check('silent video: the "no captions" finding is dropped, because there is nothing to caption', on('/captions-silent.html', 'video-no-captions-track').length === 0 && rec('/captions-silent.html').speech === false, JSON.stringify(rec('/captions-silent.html')));
+  const fr = rec('/captions-french.html');
+  check('a page in another language is not listened to, and says why, and the cheap finding is left alone', /in fr/.test(fr.skipped || '') && on('/captions-french.html', 'video-no-captions-track').length === 1 && !/speech found/.test(txt(on('/captions-french.html', 'video-no-captions-track'))), JSON.stringify(fr));
+  const lk = rec('/captions-link.html');
+  check('a link to a recording is listened to as well, and has speech', lk.source === 'link' && lk.speech === true && lk.wordCount >= 18, JSON.stringify(lk));
+  check('the same file on several pages is listened to once, then reused', rec('/captions-wrong.html').cached === true && rec('/captions-none.html').cached === true && !rec('/captions-good.html').cached, JSON.stringify([rec('/captions-good.html').cached, rec('/captions-wrong.html').cached]));
+  check('timings are recorded: seconds heard, time taken, and how many times faster than real time', typeof g.tookMs === 'number' && g.seconds > 10 && g.seconds < 12 && g.speedFactor > 0.5 && typeof pg('/captions-good.html').timing.hearingDeep === 'number', JSON.stringify({ took: g.tookMs, speed: g.speedFactor }));
+
+  // draft transcripts on disk
+  const dir = await fs.readdir(path.join(outSight, 'transcripts'));
+  const vtts = dir.filter((f) => f.endsWith('.vtt'));
+  check('drafts: a .vtt and a .txt are saved for each page where speech was found, with the page number in the name', vtts.length === 5 && dir.filter((f) => f.endsWith('.txt')).length === 5 && vtts.every((f) => /^\d{3}-/.test(f)), dir.join(','));
+  const draftFile = pg('/captions-none.html').hearing.analysed[0].draft;
+  const vttText = await fs.readFile(path.join(outSight, draftFile.vtt), 'utf8');
+  const cuesBack = parseCaptions(vttText);
+  check('drafts: the WebVTT says a computer made it, parses back, and carries the words', vttText.startsWith('WEBVTT') && vttText.includes(DRAFT_NOTE) && cuesBack.length >= 2 && /fellow Americans/.test(cuesBack.map((c) => c.text).join(' ')));
+  check('drafts: the text version starts with the same warning', (await fs.readFile(path.join(outSight, draftFile.txt), 'utf8')).startsWith(DRAFT_NOTE));
+  check('drafts: a silent video or a skipped one gets no draft, and results.json holds no draft text', !pg('/captions-silent.html').hearing.analysed[0].draft && !pg('/captions-french.html').hearing.analysed[0].draft && !JSON.stringify(sr).includes('_drafts') && !JSON.stringify(sr).includes('WEBVTT'));
+
+  // when it cannot start, and when the limit is reached
+  const server4 = http.createServer(server.listeners('request')[0]);
+  await new Promise((res) => server4.listen(0, res));
+  const b4 = `http://localhost:${server4.address().port}`;
+  const emptyRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'a11y-noasr-'));
+  const un = await runAudit({ urls: [`${b4}/captions-none.html`], delay: 0, senses: { reading: true, hearing: 1 }, _asrRoot: emptyRoot }, () => {});
+  const unp = un.pages[0];
+  check('speech checker cannot start: the audit finishes, says so, and the other senses and the cheap finding are intact',
+    un.pages.length === 1 && un.crawl.senses.asr === 'unavailable' && /not available/.test(unp.hearing.analysed[0].skipped) && unp.custom.some((f) => f.id === 'video-no-captions-track') && unp.reading.lines.length > 0 && !!unp.hearing.media.length, JSON.stringify(un.crawl.senses));
+  await fs.rm(emptyRoot, { recursive: true, force: true });
+  const stuck = await runAudit({ urls: [`${b4}/captions-none.html`], delay: 0, senses: { reading: true, hearing: 1 }, _asrWorker: path.join(here, 'tools', 'asr-stub-silent.mjs'), _asrStartTimeout: 800 }, () => {});
+  check('speech checker hangs on start: it is given up on after the limit and the audit still finishes', stuck.pages.length === 1 && stuck.crawl.senses.asr === 'unavailable', JSON.stringify(stuck.crawl.senses));
+  const lim = await runAudit({ urls: [`${b4}/captions-none.html`, `${b4}/captions-link.html`], delay: 0, senses: { reading: true, hearing: 2, media: 1 } }, () => {});
+  const skipped = lim.pages.map((p) => (p.hearing.analysed || [])[0]).filter((a) => a && a.skipped);
+  check('limit on how many files are listened to: the second is skipped, with the reason', lim.crawl.senses.mediaListenedTo === 1 && skipped.length === 1 && /limit/.test(skipped[0].skipped), JSON.stringify(skipped));
+  server4.close();
+}
+
 // hearing: speech recognition (real model), and what happens when it fails
 {
   const fixtures = http.createServer(async (req, res) => {
@@ -511,7 +605,7 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
 {
   const sr = await readJson(outSight);
   const sampled = sr.pages.filter((p) => p.sight);
-  check('sight: exactly the first 5 of 6 pages were photographed', sr.pages.length === 6 && sampled.length === 5 && !sr.pages[5].sight, sr.pages.map((p) => !!p.sight).join(','));
+  check('sight: exactly the first 5 of 13 pages were photographed', sr.pages.length === 13 && sampled.length === 5 && !sr.pages[5].sight, sr.pages.map((p) => !!p.sight).join(','));
   check('sight: each photographed page has all 8 modes', sampled.every((p) => p.sight.modes.length === 8 && ['normal', 'zoom200', 'reflow320', 'forced-colors', 'dark', 'greyscale', 'red-green', 'blue-yellow'].every((m) => p.sight.modes.some((x) => x.mode === m))));
   const files = sampled.flatMap((p) => p.sight.modes.map((m) => path.join(outSight, m.file)));
   const sizes = await Promise.all(files.map((f) => fs.stat(f).then((s) => s.size, () => -1)));

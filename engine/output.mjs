@@ -18,6 +18,19 @@ export async function writeResults(outDir, r, opts = {}) {
     p.screenshot = `screenshots/${String(i + 1).padStart(3, '0')}.jpg`;
     await fs.writeFile(path.join(outDir, p.screenshot), p._shot);
   }
+  // draft transcripts made by listening to the media. They say, at the top, that a computer made them.
+  for (const [i, p] of r.pages.entries()) {
+    for (const d of p._drafts || []) {
+      await fs.mkdir(path.join(outDir, 'transcripts'), { recursive: true });
+      let name = 'media';
+      try { name = decodeURIComponent(new URL(d.src).pathname.split('/').pop() || 'media').replace(/\.[a-z0-9]+$/i, ''); } catch { /* keep the default */ }
+      const base = `transcripts/${String(i + 1).padStart(3, '0')}-${name.replace(/[^a-z0-9._-]+/gi, '-').slice(0, 40) || 'media'}`;
+      await fs.writeFile(path.join(outDir, base + '.vtt'), d.vtt);
+      await fs.writeFile(path.join(outDir, base + '.txt'), d.txt);
+      const rec = p.hearing && p.hearing.analysed && p.hearing.analysed[d.recIndex];
+      if (rec) rec.draft = { vtt: base + '.vtt', txt: base + '.txt' };
+    }
+  }
   // the visual renders (zoom, forced colours, greyscale and so on) for the pages that were sampled
   const renderUris = new Map();
   for (const [i, p] of r.pages.entries()) {
@@ -35,7 +48,7 @@ export async function writeResults(outDir, r, opts = {}) {
   await fs.writeFile(path.join(outDir, 'results.json'), JSON.stringify({
     schema: r.schema, cms: r.cms, target: r.target, started: r.started, cancelled: !!r.cancelled,
     consent: opts.consent || null, comparison: opts.comparison || null, crawl: r.crawl,
-    pages: r.pages.map(({ _shot, _renders, ...rest }) => rest),
+    pages: r.pages.map(({ _shot, _renders, _drafts, ...rest }) => rest),
     issues: serial(r.issues), thirdPartyIssues: serial(r.thirdPartyIssues),
   }, null, 2));
   await fs.writeFile(path.join(outDir, 'report.md'), renderReport({
@@ -43,7 +56,7 @@ export async function writeResults(outDir, r, opts = {}) {
     thirdPartyIssues: r.thirdPartyIssues, crawl: r.crawl,
   }));
   await fs.writeFile(path.join(outDir, 'report.html'), renderHtmlReport({
-    results: { ...r, pages: r.pages.map(({ _shot, _renders, ...rest }) => rest) },
+    results: { ...r, pages: r.pages.map(({ _shot, _renders, _drafts, ...rest }) => rest) },
     comparison: opts.comparison || null, session: opts.session || null, shots: shotUris, renders: renderUris,
   }));
 }
