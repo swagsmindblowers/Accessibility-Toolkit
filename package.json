@@ -10,10 +10,12 @@
     "app": "electron app/main.mjs",
     "eval:app": "node evals/app-launch.mjs",
     "dist:win": "electron-builder --win nsis --x64 --publish never",
-    "dist:linux": "electron-builder --linux AppImage --x64 --publish never"
+    "dist:linux": "electron-builder --linux AppImage --x64 --publish never",
+    "fetch-models": "node tools/fetch-models.mjs"
   },
   "dependencies": {
     "@axe-core/playwright": "^4.10.0",
+    "@huggingface/transformers": "4.3.2",
     "@tesseract.js-data/eng": "1.0.0",
     "playwright-core": "^1.48.0",
     "tesseract.js": "7.0.0"

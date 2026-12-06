@@ -9,7 +9,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { normaliseWords, wordDifference, parseCaptions, captionWords, uncoveredSpeech, worstCues, toVtt, toText, DRAFT_NOTE } from '../engine/senses/captions.mjs';
+import { createAsr, preflightAsr, transcribeLimit } from '../engine/senses/asr.mjs';
+import { fetchMedia, decodeAudio } from '../engine/senses/audio.mjs';
+import { looksLikeSpeech, normaliseWords, wordDifference, parseCaptions, captionWords, uncoveredSpeech, worstCues, toVtt, toText, DRAFT_NOTE } from '../engine/senses/captions.mjs';
 import { analyseFlashes, relativeLuminance } from '../engine/senses/flash.mjs';
 import { embedInfo, mediaLinkKind } from '../engine/senses/embeds.mjs';
 import { ocrImages } from '../engine/senses/sight.mjs';
@@ -311,6 +313,102 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
     && embedInfo('https://w.soundcloud.com/player/?url=x').kind === 'audio' && embedInfo('https://open.spotify.com/embed/episode/1').kind === 'audio');
   check('embeds: an unknown site, a look-alike host and rubbish are not players', embedInfo('https://example.org/embed/1') === null && embedInfo('https://notyoutube.com/embed/1') === null && embedInfo('https://youtube.com.evil.example/x') === null && embedInfo('') === null);
   check('media links: audio and video files are told apart by their extension, ignoring the query and case', mediaLinkKind('/a/talk.mp3?x=1') === 'audio' && mediaLinkKind('/v/clip.MP4') === 'video' && mediaLinkKind('/page.html') === null && mediaLinkKind('https://x.org/a.m4a#t=5') === 'audio');
+}
+
+// hearing: speech recognition (real model), and what happens when it fails
+{
+  const fixtures = http.createServer(async (req, res) => {
+    let body; try { body = await fs.readFile(path.join(root, req.url.split('?')[0])); } catch { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'content-type': TYPES[path.extname(req.url)] || 'application/octet-stream', 'content-length': body.length }); res.end(body);
+  });
+  await new Promise((res) => fixtures.listen(0, res));
+  const base = `http://localhost:${fixtures.address().port}`;
+  let bz3;
+  for (const a of [{ channel: 'chrome' }, {}]) { try { bz3 = await chromium.launch({ args: ['--no-sandbox'], ...a }); break; } catch { /* try next */ } }
+  const ctx3 = await bz3.newContext();
+  const TRUTH = normaliseWords('And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country.');
+
+  check('speech: stock phrases and lone words from a silent or musical file are not speech, but real speech is',
+    !looksLikeSpeech([{ text: 'You' }]) && !looksLikeSpeech([{ text: 'The end.' }]) && !looksLikeSpeech(Array(30).fill({ text: 'Thank you' })) && !looksLikeSpeech('thank you for watching bye bye thank you'.split(' '))
+    && looksLikeSpeech(TRUTH) && looksLikeSpeech([...'we are open on monday to friday from nine until five and on saturdays by appointment'.split(' ')]));
+
+  let modelThere = true;
+  try { preflightAsr(); } catch (e) { modelThere = false; console.log('FAIL the speech model is not downloaded: run  npm run fetch-models  (' + e.message + ')'); fails++; total++; }
+  if (modelThere) {
+    let asr;
+    const t0 = Date.now();
+    try { asr = await createAsr(); } catch (e) { check('speech: the model starts', false, e.message); }
+    if (asr) {
+      check('speech: the model starts from files on disk in a reasonable time', Date.now() - t0 < 30000, `${Date.now() - t0} ms`);
+      const get = async (name) => { const m = await fetchMedia(ctx3, `${base}/${name}`); return m.error ? m : decodeAudio(ctx3, m.bytes); };
+      const mp3 = await get('speech.mp3'); const mp4 = await get('speech.mp4');
+      check('speech: mp3 and mp4 are fetched and decoded by the browser into 11 seconds of audio', !mp3.error && !mp4.error && Math.abs(mp3.seconds - 11) < 0.5 && Math.abs(mp4.seconds - 11) < 0.5, JSON.stringify([mp3.error, mp4.error]));
+      const r3 = await asr.transcribe(mp3.samples);
+      check('speech: the known speech is transcribed almost word for word (difference under 0.15)', wordDifference(TRUTH, normaliseWords(r3.text)) < 0.15, r3.text);
+      check('speech: every word has a time, in order, inside the clip', r3.words.length >= 18 && r3.words.every((w, i) => w.start >= 0 && w.end <= 11.6 && w.end >= w.start && (i === 0 || w.start >= r3.words[i - 1].start - 0.01)), JSON.stringify(r3.words.slice(0, 3)));
+      check('speech: it counts as speech', looksLikeSpeech(r3.words));
+      const r4 = await asr.transcribe(mp4.samples);
+      check('speech: the mp4 gives the same words as the mp3', wordDifference(normaliseWords(r3.text), normaliseWords(r4.text)) < 0.1);
+      const tone = await get('tone.mp3');
+      const rt = await asr.transcribe(tone.samples);
+      check('speech: a plain tone is not mistaken for speech, even if the model invents a word', !looksLikeSpeech(rt.words), rt.text);
+      check('speech: the time taken is recorded, and is not wildly slower than real time on this machine', typeof r3.took === 'number' && r3.took < 11000 * 2, `${r3.took} ms for ${r3.seconds} s`);
+      console.log(`(speech timing: ${r3.seconds} s of audio transcribed in ${r3.took} ms, ${(r3.seconds / (r3.took / 1000)).toFixed(1)}x real time, model ${asr.model})`);
+      await asr.terminate();
+      check('speech: after it is stopped it answers at once with a reason, not a hang', await asr.transcribe(new Float32Array(16000)).then(() => false, (e) => /stopped/.test(e.message)));
+    }
+  }
+
+  // the media pipeline's own failures
+  const gone = await fetchMedia(ctx3, `${base}/nope.mp3`);
+  check('media: a missing file is reported plainly, not thrown', /404/.test(gone.error || ''), JSON.stringify(gone));
+  const big = await fetchMedia(ctx3, `${base}/speech.mp4`, { maxBytes: 1000 });
+  check('media: a file over the size limit is refused before it is downloaded, and the reason says so', /over the/.test(big.error || ''), JSON.stringify(big.error));
+  const notWeb = await fetchMedia(ctx3, 'file:///etc/passwd');
+  check('media: only web addresses are fetched', notWeb.error === 'not a web address');
+  const garbage = await decodeAudio(ctx3, Buffer.from('this is not audio at all'));
+  check('media: bytes that are not audio give a plain reason, not an exception', /not audio/.test(garbage.error || ''), JSON.stringify(garbage));
+  const html = await decodeAudio(ctx3, await fs.readFile(path.join(root, 'index.html')));
+  check('media: a web page given as audio is refused the same way', !!html.error);
+  const capped = await decodeAudio(ctx3, await fs.readFile(path.join(root, 'speech.mp3')), { maxSeconds: 5 });
+  check('media: only the first part is decoded when the limit is shorter than the file', Math.abs(capped.seconds - 5) < 0.1 && Math.abs(capped.fullSeconds - 11) < 0.5, `${capped.seconds}/${capped.fullSeconds}`);
+
+  // the safe-failure paths (the lesson from OCR): never a crash, never a hang
+  const empty3 = await fs.mkdtemp(path.join(os.tmpdir(), 'a11y-nomodel-'));
+  let ms = Date.now(); let why = '';
+  try { await createAsr({ root: empty3 }); } catch (e) { why = e.message; }
+  check('safe failure: a missing model list is an ordinary "not available", at once', /speech model files is missing/.test(why) && Date.now() - ms < 2000, why);
+  await fs.mkdir(path.join(empty3, 'files'), { recursive: true });
+  await fs.copyFile(path.join(here, '..', 'models', 'manifest.json'), path.join(empty3, 'manifest.json'));
+  ms = Date.now(); why = '';
+  try { await createAsr({ root: empty3 }); } catch (e) { why = e.message; }
+  check('safe failure: a manifest with no model files names what is missing, and does not go to the internet for it', /missing or damaged: config\.json/.test(why) && Date.now() - ms < 2000, why);
+  let threw = ''; try { preflightAsr({ model: 'whisper-nonsense' }); } catch (e) { threw = e.message; }
+  check('safe failure: an unknown model name is refused clearly', /no speech model called whisper-nonsense/.test(threw));
+  await fs.rm(empty3, { recursive: true, force: true });
+
+  const stub = (n) => path.join(here, 'tools', n);
+  ms = Date.now(); why = '';
+  try { await createAsr({ workerFile: stub('asr-stub-silent.mjs'), startTimeout: 700 }); } catch (e) { why = e.message; }
+  check('safe failure: a worker that never says it is ready is given up on after the time limit', /starting speech checking took longer/.test(why) && Date.now() - ms < 5000, `${why} (${Date.now() - ms} ms)`);
+  ms = Date.now(); why = '';
+  try { await createAsr({ workerFile: stub('asr-stub-failed.mjs') }); } catch (e) { why = e.message; }
+  check('safe failure: a worker that reports it could not load the model gives that reason', /could not be loaded/.test(why) && Date.now() - ms < 5000, why);
+  const hung = await createAsr({ workerFile: stub('asr-stub-ready-silent.mjs') });
+  ms = Date.now(); why = '';
+  try { await hung.transcribe(new Float32Array(16000), { timeoutMs: 600 }); } catch (e) { why = e.message; }
+  check('safe failure: a transcription that never finishes is stopped after its time limit', /transcribing took longer/.test(why) && Date.now() - ms < 5000 && hung.isDead(), `${why} (${Date.now() - ms} ms)`);
+  ms = Date.now(); why = '';
+  try { await hung.transcribe(new Float32Array(16000)); } catch (e) { why = e.message; }
+  check('safe failure: after that the worker is not used again, and the answer is immediate', /took longer/.test(why) && Date.now() - ms < 200, `${why} (${Date.now() - ms} ms)`);
+  const crashy = await createAsr({ workerFile: stub('asr-stub-crash.mjs') });
+  why = '';
+  try { await crashy.transcribe(new Float32Array(16000)); } catch (e) { why = e.message; }
+  check('safe failure: a worker that crashes gives a plain error and does not take the program down', /speech worker stopped|boom/.test(why) && crashy.isDead(), why);
+  check('safe failure: the time allowed grows with the length of the audio, from 30 seconds to about 12 minutes for the longest clip we take', transcribeLimit(0) === 30000 && transcribeLimit(180) === 750000 && transcribeLimit(60) > transcribeLimit(30));
+
+  await bz3.close();
+  fixtures.close();
 }
 
 // hearing: the media inventory and what plays by itself

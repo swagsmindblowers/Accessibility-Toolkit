@@ -111,3 +111,18 @@ export function toVtt(chunks) {
 }
 
 export const toText = (chunks) => `${DRAFT_NOTE}\n\n${chunks.map((c) => String(c.text).trim()).filter(Boolean).join('\n')}\n`;
+
+// ---- is there really speech? ----
+// Speech models invent words from silence, tones and music (a lone "You", "The end.", "Thank you for watching" over and over).
+// Treating that as speech would make false alarms, so a transcript only counts as speech when it has enough different
+// words, and is not just a stock phrase on repeat.
+const STOCK = new Set(['thank', 'you', 'thanks', 'for', 'watching', 'bye', 'the', 'end', 'so', 'okay', 'oh', 'um', 'uh', 'hmm', 'yeah', 'music', 'subscribe', 'please', 'like', 'and', 'video']);
+export function looksLikeSpeech(words, { minWords = 8 } = {}) {
+  const toks = words.flatMap((w) => normaliseWords(typeof w === 'string' ? w : w.text));
+  if (toks.length < minWords) return false;
+  const distinct = new Set(toks).size;
+  if (distinct / toks.length < 0.3) return false;                       // the same few words again and again
+  const stock = toks.filter((t) => STOCK.has(t)).length;
+  if (stock / toks.length > 0.7) return false;                          // almost nothing but filler and sign-off phrases
+  return true;
+}

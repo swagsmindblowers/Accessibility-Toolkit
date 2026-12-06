@@ -16,6 +16,12 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
+      - name: Speech models (downloaded once, then cached)
+        uses: actions/cache@v4
+        with:
+          path: models/files
+          key: models-${{ hashFiles('models/manifest.json') }}
+      - run: node tools/fetch-models.mjs
       - run: npm run eval
         env: { A11Y_NO_SANDBOX: '1' }
       - run: npm run eval:app
@@ -27,6 +33,12 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
+      - name: Speech models (downloaded once, then cached)
+        uses: actions/cache@v4
+        with:
+          path: models/files
+          key: models-${{ hashFiles('models/manifest.json') }}
+      - run: node tools/fetch-models.mjs
       - run: npm run eval
       - run: npm run eval:app
 
@@ -40,6 +52,12 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
+      - name: Speech models (downloaded once, then cached)
+        uses: actions/cache@v4
+        with:
+          path: models/files
+          key: models-${{ hashFiles('models/manifest.json') }}
+      - run: node tools/fetch-models.mjs
       - name: Build the installer (signed)
         if: env.HAS_CERT == 'true'
         run: npm run dist:win
