@@ -1,0 +1,24 @@
+Website Accessibility Check includes the following open source software. Each keeps its own licence.
+
+Speech recognition (listening to recordings)
+  Whisper, by OpenAI .......................................... MIT licence
+  Whisper models converted to ONNX by Xenova (Hugging Face) ... Apache License 2.0
+  Transformers.js, by Hugging Face ............................ Apache License 2.0
+  ONNX Runtime, by Microsoft .................................. MIT licence
+
+Reading words in pictures
+  Tesseract OCR and tesseract.js .............................. Apache License 2.0
+  English language data for Tesseract ......................... see the package @tesseract.js-data/eng
+
+Checking pages
+  axe-core, by Deque Systems .................................. Mozilla Public License 2.0
+  Playwright, by Microsoft .................................... Apache License 2.0
+
+Application
+  Electron .................................................... MIT licence
+  Chromium (inside Electron) .................................. BSD-style and other licences, see LICENSES.chromium.html
+
+Test recording (used only in the project's own tests, not in the installed app)
+  The speech clip is an extract of John F. Kennedy's inaugural address of 1961, a work of the United States federal government.
+
+The full licence text of each component is available from its project. Nothing here is legal advice.

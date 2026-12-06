@@ -20,6 +20,9 @@ const runsRoot = TEST && process.env.A11Y_RUNS_DIR ? process.env.A11Y_RUNS_DIR :
 const SIZES = { quick: 10, standard: 50, thorough: 150 };
 // how many pages also get the heavier visual pass (zoom, colours, contrast over pictures, picture text)
 const SIGHT = { quick: 3, standard: 10, thorough: 25 };
+// how many pages get the listening and flashing pass, and how many recordings are listened to in all
+const HEARING = { quick: 2, standard: 6, thorough: 15 };
+const MEDIA = { quick: 1, standard: 3, thorough: 6 };
 
 let win = null;
 let current = null; // { ac, dir } while a check is running
@@ -73,7 +76,7 @@ ipcMain.handle('audit:start', async (e, { address, size, consent } = {}) => {
   current = { ac, dir };
   (async () => {
     try {
-      const results = await runAudit({ target: a.url, maxPages, sitemap: true, concurrency: 2, screenshots: true, senses: { reading: true, sight: SIGHT[size] }, signal: ac.signal }, send);
+      const results = await runAudit({ target: a.url, maxPages, sitemap: true, concurrency: 2, screenshots: true, senses: { reading: true, sight: SIGHT[size], hearing: HEARING[size], media: MEDIA[size] }, signal: ac.signal }, send);
       if (results.pages.length === 0) {
         await fs.rm(dir, { recursive: true, force: true });
         send({ type: 'finished', empty: true, message: results.cancelled ? 'The check was stopped before any page was checked.' : 'No pages could be checked. Please check the address and your internet connection.' });

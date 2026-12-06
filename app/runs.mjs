@@ -56,5 +56,9 @@ export function summaryFor(results, topThree) {
     sightPages: results.pages.filter((p) => p.sight).length,
     elapsedSeconds: (results.crawl && results.crawl.elapsedSeconds) ?? null,
     picturesRead: (results.crawl && results.crawl.senses && results.crawl.senses.picturesRead) || 0,
+    asr: (results.crawl && results.crawl.senses && results.crawl.senses.asr) || 'off',
+    mediaListenedTo: (results.crawl && results.crawl.senses && results.crawl.senses.mediaListenedTo) || 0,
+    flashWatched: results.pages.filter((p) => p.hearing && p.hearing.flash && p.hearing.flash.reliable !== false).length,
+    flashFound: results.pages.filter((p) => p.hearing && p.hearing.flash && p.hearing.flash.flagged).length,
   };
 }

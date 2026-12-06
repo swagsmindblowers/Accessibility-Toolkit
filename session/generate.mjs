@@ -99,12 +99,40 @@ export function generateSession(results, { now = new Date() } = {}) {
       'Can you tap the menu, links and buttons without hitting the wrong one? Does it ever scroll sideways?'] });
 
   // 5. captions and audio
-  const media = [...new Map([...pagesWith(results, 'video-no-captions-track'), ...pagesWith(results, 'embedded-media-captions'), ...pagesWith(results, 'audio-autoplay'), ...pagesWith(results, 'autoplay-motion'), ...pagesWith(results, 'audio-no-transcript')].map((p) => [p.url, p])).values()].slice(0, 5);
+  // pages where listening found a caption problem come first, then the older findings
+  const media = [...new Map([...pagesWith(results, 'captions-mismatch'), ...pagesWith(results, 'captions-missing-parts'), ...pagesWith(results, 'video-no-captions-track'), ...pagesWith(results, 'embedded-media-captions'), ...pagesWith(results, 'audio-autoplay'), ...pagesWith(results, 'autoplay-motion'), ...pagesWith(results, 'audio-no-transcript')].map((p) => [p.url, p])).values()].slice(0, 5);
   for (const p of media) {
+    const rec = ((p.hearing && p.hearing.analysed) || []).find((a) => a && !a.skipped);
+    const extra = [];
+    if (rec && rec.draft) extra.push(`The computer listened to this recording and made a draft transcript. It is in the "transcripts" folder in your results (${rec.draft.txt}). Use it to help you check the captions, but it has mistakes of its own.`);
+    if (rec && rec.captions && rec.captions.read) {
+      if (rec.captions.missing) extra.push(`The computer thinks about ${Math.round(rec.captions.uncoveredShare * 100)} percent of the speech has no caption. Look for stretches where people talk and no caption appears.`);
+      else if (rec.captions.mismatch) extra.push(`The computer thinks the captions differ from the speech by about ${Math.round(rec.captions.difference * 100)} percent. Check whether the captions say what is spoken.`);
+      else extra.push('The computer thinks the captions broadly agree with the speech. Please still check names, numbers and anything important.');
+    }
     add({ group: 'media', title: `Check the captions on ${name(p)}`, page: p.url,
-      relatesTo: ['custom:video-no-captions-track', 'custom:embedded-media-captions', 'custom:audio-autoplay', 'custom:autoplay-motion', 'custom:audio-no-transcript'],
+      relatesTo: ['custom:video-no-captions-track', 'custom:embedded-media-captions', 'custom:audio-autoplay', 'custom:autoplay-motion', 'custom:audio-no-transcript', 'custom:captions-mismatch', 'custom:captions-missing-parts'],
       instructions: ['Play each video with the sound off and the captions on.', 'Are the captions there, accurate, and in time? Are names and numbers right?',
-        'Is there a text version (transcript) for anything that is only audio?', 'Does anything start playing by itself?'] });
+        'Is there a text version (transcript) for anything that is only audio?', 'Does anything start playing by itself?', ...extra] });
+  }
+
+  // 5b. audio description (only when the audit found videos that may need it)
+  const described = pagesWith(results, 'audio-description-check')[0];
+  if (described) {
+    add({ group: 'media', title: `Watch a video with your eyes closed on ${name(described)}`, page: described.url, relatesTo: ['custom:audio-description-check'],
+      instructions: ['Play the video and listen without looking. Can you follow what is happening?', 'Is anything important only shown, such as text on screen, who is speaking, or what people are doing?',
+        'If you lost important information, the video needs audio description: a spoken description of what is shown, or a second version that has one.',
+        'The computer cannot tell whether a video needs this. Only a person can decide.'] });
+  }
+
+  // 5c. flashing (only when the audit found, or could not rule out, flashing)
+  const flashy = results.pages.filter((p) => p.hearing && p.hearing.flash && (p.hearing.flash.flagged || p.hearing.flash.suspect)).slice(0, 3);
+  for (const p of flashy) {
+    add({ group: 'media', title: `Look at ${name(p)} for flashing`, page: p.url, relatesTo: ['custom:flashing-content', 'custom:flash-check-unclear'],
+      instructions: ['Please do not do this step if you, or anyone near you, can be affected by flashing lights. Ask someone else to look at the page instead.',
+        'Open the page and watch for a few seconds. Does anything flash on and off quickly, such as a banner, an animation or a video?',
+        'Flashing more than three times a second over a large part of the screen is a serious problem. Note what flashes and where.',
+        p.hearing.flash.flagged ? `The computer thought it saw about ${p.hearing.flash.changesPerSecond} brightness changes in one second. It is an approximation, so please confirm.` : 'The computer saw quick changes in brightness but could not be sure. Please look.'] });
   }
 
   // 6. PDFs

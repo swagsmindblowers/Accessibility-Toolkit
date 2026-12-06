@@ -450,6 +450,41 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
   check('flashing and captions have plain wording, and flashing outranks everything in the top three', ['flashing-content', 'flash-check-unclear', 'captions-mismatch', 'captions-missing-parts'].every((k) => PLAIN['custom:' + k] && PLAIN['custom:' + k].fix) && topThree([{ key: 'custom:flashing-content', severity: 'Critical', pageShare: 0.1, method: 'heuristic', scope: 'page', pages: new Set(['a']), title: 'x' }, { key: 'axe:color-contrast', severity: 'High', pageShare: 1, method: 'rule', scope: 'site-wide', pages: new Set(['a']), title: 'y' }])[0].key === 'custom:flashing-content');
 }
 
+// hearing: the report section and the session steps
+{
+  const sr = await readJson(outSight);
+  const rep = await fs.readFile(path.join(outSight, 'report.html'), 'utf8');
+  const strip = (h) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  check('report: has the "How your site sounds and moves" section with the media table, drafts and flashing', /How your site sounds and moves/.test(rep) && /Audio and video found/.test(rep) && /Draft transcripts you can start from/.test(rep) && /<h3 id="flashing">Flashing/.test(rep));
+  check('report: says plainly that listening is a guess by a computer, and that embeds are never listened to', /made a guess at the words/.test(rep) && /estimate/.test(rep) && /never downloaded or listened to/.test(rep));
+  const rowOf = (title) => (rep.split('<tr>').find((row) => row.includes(title)) || '');
+  check('report: the media table shows what listening found for each video (agree, differ, missing, no speech, other language)',
+    /captions agree with the speech/.test(strip(rowOf('Captions that match'))) && /captions differ from the speech by about \d+%/.test(strip(rowOf('Captions that are wrong'))) && /of the speech has no caption/.test(strip(rowOf('Captions that stop early')))
+    && /no speech found/.test(strip(rowOf('A video with no speech'))) && /Not listened to: the page is in fr/.test(strip(rowOf('Une page'))));
+  const links = [...rep.matchAll(/href="(transcripts\/[^"]+)"/g)].map((m) => m[1]);
+  check('report: the draft transcript links point at files that exist in the results folder', links.length >= 10 && (await Promise.all(links.map((l) => fs.access(path.join(outSight, l)).then(() => true, () => false)))).every(Boolean), `${links.length} links`);
+  check('report: names the page that flashed and says what the flashing check cannot see', /flashed too much/.test(rep) && /Whole screen flashing 8 times a second/.test(rep) && /about 15 times a second/.test(rep));
+  check('report: "What this cannot tell you" now covers embeds, audio description and the fastest flashing', /Anything inside embedded players/.test(rep) && /Whether a video needs audio description/.test(rep) && /fastest flashing was missed/.test(rep) && /estimate by a speech recogniser/.test(rep));
+  const plain = await fs.readFile(path.join(outCrawl, 'report.html'), 'utf8');
+  check('report: a run that listened to nothing still lists the media it found, and has no drafts or flashing parts', /Audio and video found/.test(plain) && !/Draft transcripts you can start/.test(plain) && !/<h3 id="flashing">/.test(plain));
+
+  const ses = generateSession(sr, { now: new Date('2026-12-06T10:00:00Z') });
+  const step = (re) => ses.steps.find((s) => re.test(s.title));
+  const cap = step(/captions on Captions that are wrong/);
+  check('session: the captions step for a listened-to video names the draft transcript and what the computer thinks', !!cap && cap.instructions.some((t) => /transcripts" folder.*\.txt/.test(t)) && cap.instructions.some((t) => /differ from the speech by about \d+ percent/.test(t)), JSON.stringify(cap && cap.instructions.slice(4)));
+  const cap2 = step(/captions on Captions that stop early/);
+  check('session: a partly captioned video says how much has no caption', !!cap2 && cap2.instructions.some((t) => /no caption/.test(t)));
+  const fstep = step(/Whole screen flashing 8 times a second for flashing/);
+  check('session: a flashing step exists for the flashing page and opens with a safety line', !!fstep && /do not do this step if you, or anyone near you/.test(fstep.instructions[0]) && fstep.relatesTo.includes('custom:flashing-content'), fstep && fstep.instructions[0]);
+  check('session: flashing steps are limited to 3, and only for pages that flashed or were suspect', ses.steps.filter((s) => /for flashing$/.test(s.title)).length >= 1 && ses.steps.filter((s) => /for flashing$/.test(s.title)).length <= 3 && !ses.steps.some((s) => /Slow|small box|smooth fade|slideshow/.test(s.title) && /flashing/.test(s.title)));
+  check('session: an audio description step exists when videos may need it, and says only a person can decide', !!step(/eyes closed/) && step(/eyes closed/).instructions.some((t) => /Only a person can decide/.test(t)));
+  const none = generateSession(results);
+  check('session: with no listening or flashing data there are no flashing or draft lines (nothing invented)', !none.steps.some((s) => /for flashing$/.test(s.title)) && !none.steps.some((s) => s.instructions.some((t) => /draft transcript/.test(t))));
+  const sesText = JSON.stringify(ses);
+  check('session: all the new steps are in plain words, with no em dashes and no accessibility claims', !sesText.includes('—') && !/\b(is|are) (now )?(accessible|compliant|conformant)\b/i.test(sesText));
+  check('session: every step still points at a page that was scanned', ses.steps.every((s) => !s.page || sr.pages.some((p) => p.url === s.page)));
+}
+
 // hearing: speech recognition (real model), and what happens when it fails
 {
   const fixtures = http.createServer(async (req, res) => {
@@ -833,6 +868,16 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
     check(`unreachable: ${label} finishes in under 15 seconds (it used to hang for ever)`, Date.now() - t0 < 15000, `${Date.now() - t0} ms`);
     check(`unreachable: ${label} gives no pages, one recorded failure and the reason`, res.pages.length === 0 && res.crawl.failures.length === 1 && reason.test(res.crawl.failures[0].error), JSON.stringify(res.crawl.failures));
   }
+}
+
+// notices and docs for the hearing features
+{
+  const notices = await fs.readFile(path.join(here, '..', 'THIRD-PARTY-NOTICES.txt'), 'utf8');
+  check('third-party notices name Whisper, ONNX Runtime, Transformers.js and Tesseract with their licences, and have no em dashes', /Whisper/.test(notices) && /ONNX Runtime/.test(notices) && /Transformers\.js/.test(notices) && /Tesseract/.test(notices) && /MIT/.test(notices) && /Apache/.test(notices) && !notices.includes('\u2014'));
+  const guide2 = await fs.readFile(path.join(here, '..', 'docs', 'for-website-owners.md'), 'utf8');
+  check('owner guide covers listening and flashing honestly (embeds, English, estimates, 15 a second, do not look if sensitive)', /Listening to your recordings/.test(guide2) && /never downloaded or listened to/.test(guide2) && /English only/.test(guide2) && /estimate/.test(guide2) && /15 times a second/.test(guide2) && /sensitive to flashing/.test(guide2) && !guide2.includes('\u2014'));
+  const pkg = JSON.parse(await fs.readFile(path.join(here, '..', 'package.json'), 'utf8'));
+  check('the installer bundles only the default speech model, the notices, and leaves out other platforms and the web runtime', pkg.build.files.includes('models/files/Xenova/whisper-tiny.en/**') && pkg.build.files.includes('!models/files/Xenova/whisper-base.en/**') && pkg.build.files.includes('THIRD-PARTY-NOTICES.txt') && pkg.build.files.includes('!node_modules/onnxruntime-web/**') && pkg.build.files.includes('!node_modules/onnxruntime-node/bin/napi-v6/darwin/**'));
 }
 
 // owner guide

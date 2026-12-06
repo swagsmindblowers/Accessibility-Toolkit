@@ -1,6 +1,6 @@
 {
   "name": "a11y-toolkit",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "Checks a website for accessibility problems and explains them in plain English.",
@@ -45,10 +45,21 @@
       "session/**",
       "templates/**",
       "package.json",
-      "!**/*.md"
+      "!**/*.md",
+      "models/manifest.json",
+      "models/files/Xenova/whisper-tiny.en/**",
+      "THIRD-PARTY-NOTICES.txt",
+      "!node_modules/onnxruntime-web/**",
+      "!node_modules/onnxruntime-node/bin/napi-v6/darwin/**",
+      "!node_modules/onnxruntime-node/bin/napi-v6/*/arm64/**",
+      "!node_modules/onnxruntime-node/bin/napi-v6/linux/x64/libonnxruntime_providers_cuda.so",
+      "!node_modules/onnxruntime-node/bin/napi-v6/linux/x64/libonnxruntime_providers_tensorrt.so",
+      "!models/files/Xenova/whisper-base.en/**"
     ],
     "asarUnpack": [
-      "node_modules/**"
+      "node_modules/**",
+      "models/manifest.json",
+      "models/files/Xenova/whisper-tiny.en/**"
     ],
     "win": {
       "target": [
@@ -59,7 +70,13 @@
           ]
         }
       ],
-      "artifactName": "Website-Accessibility-Check-Setup-${version}.${ext}"
+      "artifactName": "Website-Accessibility-Check-Setup-${version}.${ext}",
+      "files": [
+        "!node_modules/onnxruntime-node/bin/napi-v6/linux/**",
+        "!node_modules/onnxruntime-node/bin/napi-v6/win32/x64/DirectML.dll",
+        "!node_modules/onnxruntime-node/bin/napi-v6/win32/x64/dxcompiler.dll",
+        "!node_modules/onnxruntime-node/bin/napi-v6/win32/x64/dxil.dll"
+      ]
     },
     "nsis": {
       "oneClick": true,
@@ -73,7 +90,10 @@
       ],
       "category": "Utility",
       "artifactName": "Website-Accessibility-Check-${version}.${ext}",
-      "syncDesktopName": true
+      "syncDesktopName": true,
+      "files": [
+        "!node_modules/onnxruntime-node/bin/napi-v6/win32/**"
+      ]
     },
     "executableName": "website-accessibility-check"
   },

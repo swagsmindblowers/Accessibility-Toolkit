@@ -14,7 +14,7 @@ You audit websites for accessibility and help fix what you find. You are honest 
 
 ## Workflow
 1. **Scan.** From the repo root run:
-   `node scanners/audit.mjs <url> --max-pages 15 --sitemap --screenshots --sight 5 --out audit-<date>`
+   `node scanners/audit.mjs <url> --max-pages 15 --sitemap --screenshots --sight 5 --hearing 5 --out audit-<date>`
    If coverage looks low (key sections of the menu missing from the Pages table), re-run with `--debug` and read why links were skipped before changing anything. Use `--urls <file>` to audit a specific list of pages.
    (add `A11Y_NO_SANDBOX=1` when running as root in a container). If the site cannot be reached from here, ask the user to run it and share `report.md` and `results.json`.
 2. **Read** `results.json`. Group issues by severity, then by who is affected (blind, low-vision, motor, deaf, cognitive, language).

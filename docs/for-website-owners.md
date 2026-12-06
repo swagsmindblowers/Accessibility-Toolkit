@@ -48,6 +48,18 @@ The check also reads the words inside your pictures and compares them with the p
 
 This looks more closely at only some pages, the first few in a Quick check and more in a Thorough one, so it stays reasonably quick. All pages get the screen reader part.
 
+## Listening to your recordings, and checking for flashing
+If your website has recordings, such as a talk or a video with someone speaking, the check can **listen** to them. A speech recogniser built into the app, which works without the internet, writes down what it hears and compares that with your captions. It tells you if the captions look quite different from what is said, or if there are stretches of speech with no captions. It also saves a **draft transcript** for each recording it listened to, in a folder called "transcripts" next to your report. Every draft says at the top that a computer made it. It will contain mistakes, so treat it as a head start and not as a finished transcript.
+
+The check also finds sound that **starts by itself**, audio with **no written version** beside it, and videos that may need **audio description**. And on a few pages it **watches for flashing**: content that flashes more than three times a second over a large part of the screen can trigger seizures in some people.
+
+What to know before you rely on any of this:
+- It only listens to recordings your own pages play. Videos embedded from YouTube, Vimeo and similar are never downloaded or listened to, so check those by watching them.
+- It listens to the first three minutes of a recording, in English only. A page marked as another language is skipped.
+- Speech recognition gets things wrong, especially with accents, background noise and music, so a difference it reports is an estimate. A computer cannot tell you captions are right, only that they look very different.
+- The flashing check looks at the page about 15 times a second for a few seconds. It can miss the very fastest flashing, so a page it does not flag is not proven safe. Where it is unsure it asks you to look yourself. Please do not look if you are sensitive to flashing. Ask someone else.
+- Only some pages are listened to and watched: a few in a Quick check, more in a Thorough one. Listening adds a few minutes.
+
 ## Check it with a real person
 A computer cannot tell whether a page makes sense when read aloud, whether captions are right, or whether a form is easy to complete. Select **Check it with a real person** for a list of steps tailored to your website. Windows has a built-in screen reader called Narrator, and NVDA is free, so you can try this yourself. Your answers are saved as you go, and you can add them to the report. The report only claims something was checked by a person when you have done it.
 
@@ -63,7 +75,7 @@ The most valuable step is the last one: ask people who use assistive technology 
 - It only checks the pages it visited. A quick check covers a small sample.
 
 ## Your privacy
-Everything happens on your computer. The app contacts only the website you type in, and anything those pages load themselves, exactly as a normal browser would. Nothing is sent to us or to anyone else. Your results stay in your Documents folder until you delete them.
+Everything happens on your computer. The app contacts only the website you type in, and anything those pages load themselves, exactly as a normal browser would. Recordings are downloaded from your own pages to be listened to, and the speech recogniser is built into the app and never fetches anything from the internet. Nothing is sent to us or to anyone else. Your results stay in your Documents folder until you delete them.
 
 ## If something goes wrong
 - **"We could not find a web browser"**: install Google Chrome, then try again.

@@ -7,7 +7,10 @@ const rank = (s) => SEVERITY_ORDER.indexOf(s);
 export const CANNOT_TELL = [
   'Whether alt text, link text and headings are meaningful, or only present.',
   'How the site sounds in a screen reader (NVDA, JAWS, VoiceOver, TalkBack).',
-  'Whether video and audio have accurate captions or transcripts.',
+  'Whether video and audio have accurate captions or transcripts. Where this check listened to a recording, the comparison with its captions is an estimate by a speech recogniser, not proof.',
+  'Anything inside embedded players such as YouTube and Vimeo. They are never downloaded or listened to, so their captions and sound need checking by a person.',
+  'Whether a video needs audio description, and whether a description is good.',
+  'Whether the fastest flashing was missed. The check looks at the page about 15 times a second, for a few seconds, and is an approximation of the rule, not a medical or broadcast test.',
   'Whether the content is understandable to people with learning disabilities, dyslexia or limited English. The reading-level check is a rough number, not a plain-language review.',
   'Anything behind a login, or states that need specific input (error messages, modals, multi-step forms) unless a journey was scripted for them.',
   'Whether PDFs and other documents are accessible.',

@@ -162,6 +162,46 @@ ${r.headings && r.headings.length ? `<p><strong>Headings, as an outline:</strong
     }
   }
 
+  // ---- how the site sounds and moves (hearing sense and flashing) ----
+  const mediaRows = [];
+  for (const p of pages) for (const m of (p.hearing && p.hearing.media) || []) mediaRows.push({ p, m, a: ((p.hearing && p.hearing.analysed) || []).find((x) => x.src === m.src) });
+  const flashPages = pages.filter((p) => p.hearing && p.hearing.flash);
+  const drafts = pages.flatMap((p) => ((p.hearing && p.hearing.analysed) || []).filter((a) => a.draft).map((a) => ({ p, a })));
+  if (mediaRows.length || flashPages.length) {
+    const yes = (v, other = 'Not known') => (v === true ? 'Yes' : v === false ? 'No' : other);
+    const heard = (a) => {
+      if (!a) return 'Not listened to';
+      if (a.skipped) return `Not listened to: ${a.skipped}`;
+      if (a.speech === false) return 'Listened to: no speech found';
+      if (a.captions && a.captions.read) return a.captions.missing ? `Listened to: ${Math.round(a.captions.uncoveredShare * 100)}% of the speech has no caption` : a.captions.mismatch ? `Listened to: captions differ from the speech by about ${Math.round(a.captions.difference * 100)}%` : `Listened to: captions agree with the speech (about ${Math.round(a.captions.difference * 100)}% difference)`;
+      if (a.captions && !a.captions.read) return `Listened to: ${a.captions.note}`;
+      return 'Listened to: speech found';
+    };
+    out.push(`<h2 id="hearing">How your site sounds and moves</h2>
+<p>This looks at audio, video and anything that moves or flashes. Where it listened to a recording, a computer made a guess at the words, so comparing those with the captions is an estimate. It is a way to find videos worth checking, not proof that captions are right or wrong.</p>`);
+    if (mediaRows.length) {
+      const shown = mediaRows.slice(0, 40);
+      out.push(`<h3 id="media">Audio and video found</h3>
+<table><caption>Audio and video on the pages checked</caption><thead><tr><th scope="col">Page</th><th scope="col">What it is</th><th scope="col">Captions</th><th scope="col">Written version</th><th scope="col">Starts by itself</th><th scope="col">Checked by listening</th></tr></thead><tbody>
+${shown.map(({ p, m, a }) => `<tr><th scope="row"><a href="${esc(p.url)}">${esc(p.title || p.url)}</a></th><td>${esc(m.provider ? m.provider + ' ' : '')}${esc(m.kind)}${m.src ? `<br><small>${esc(String(m.src).split('/').pop().slice(0, 60) || m.src.slice(0, 60))}</small>` : ''}</td><td>${esc(m.kind === 'video' && m.source === 'element' ? yes(m.captions) : 'Not known')}</td><td>${esc(m.kind === 'audio' ? yes(m.transcript, 'No') : 'Not needed for video with captions')}</td><td>${esc(m.autoplay ? 'Yes' : 'No')}</td><td>${esc(heard(a))}</td></tr>`).join('')}
+</tbody></table>${mediaRows.length > shown.length ? `<p>Showing ${shown.length} of ${mediaRows.length}. The full list is in results.json.</p>` : ''}
+<p>Embedded players such as YouTube and Vimeo are never downloaded or listened to, so their captions show as "Not known". Please check those by watching them.</p>`);
+    }
+    if (drafts.length) {
+      out.push(`<h3 id="drafts">Draft transcripts you can start from</h3>
+<p>For recordings the check listened to, a computer made a draft transcript. It will have mistakes, and must be checked against the recording before anyone relies on it. The files are in the "transcripts" folder next to this report.</p>
+<ul>${drafts.map(({ p, a }) => `<li>${esc(p.title || p.url)}: <a href="${esc(a.draft.txt)}">text version</a> and <a href="${esc(a.draft.vtt)}">caption file (WebVTT)</a>${a.truncated ? `. Only the first ${Math.round(a.seconds)} seconds were listened to.` : ''}</li>`).join('')}</ul>`);
+    }
+    if (flashPages.length) {
+      const bad = flashPages.filter((p) => p.hearing.flash.flagged), sus = flashPages.filter((p) => p.hearing.flash.suspect), unclear = flashPages.filter((p) => !p.hearing.flash.reliable);
+      out.push(`<h3 id="flashing">Flashing</h3>
+<p>${flashPages.length} page${flashPages.length === 1 ? ' was' : 's were'} watched for a few seconds for flashing. Flashing more than three times a second can trigger seizures in some people.
+${bad.length ? `<strong>${bad.length} page${bad.length === 1 ? '' : 's'} flashed too much.</strong> ` : 'None was found flashing more than three times a second. '}${sus.length ? `${sus.length} changed brightness quickly enough that a person should look. ` : ''}${unclear.length ? `${unclear.length} could not be judged. ` : ''}
+This looks at the page about 15 times a second, so the very fastest flashing can be undercounted, and it only sees what happens while it watches.</p>
+${[...bad, ...sus.filter((p) => !p.hearing.flash.flagged)].length ? `<ul>${[...bad, ...sus.filter((p) => !p.hearing.flash.flagged)].map((p) => `<li><a href="${esc(p.url)}">${esc(p.title || p.url)}</a>: ${esc(p.hearing.flash.flagged ? `${p.hearing.flash.changesPerSecond} brightness changes in one second` : p.hearing.flash.note)}</li>`).join('')}</ul>` : ''}`);
+    }
+  }
+
   out.push(`<h2 id="pages">Pages checked</h2><table><caption>Every page the tool checked</caption><thead><tr><th scope="col">Page</th><th scope="col">Problems</th><th scope="col">Reading level of main text</th></tr></thead><tbody>`);
   for (const p of pages) {
     const r = p.meta && p.meta.readability;

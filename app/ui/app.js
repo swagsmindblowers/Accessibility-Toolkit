@@ -7,7 +7,7 @@ const SEVERITY = { Critical: 'Fix first', High: 'Serious', Medium: 'Moderate', L
 const RESULTS = [['worked', 'It worked'], ['did-not-work', 'It did not work'], ['could-not-do', 'I could not do it']];
 const ESTIMATES = {
   quick: 'A quick check usually takes a few minutes.',
-  standard: 'A standard check usually takes 10 to 20 minutes.',
+  standard: 'A standard check usually takes 10 to 20 minutes. Listening to recordings adds a few more.',
   thorough: 'A thorough check can take 40 minutes to an hour. It is best left running.',
 };
 let currentDir = null;
@@ -115,6 +115,13 @@ function showResults(s, fresh) {
       el('p', {}, el('strong', { text: 'What to do: ' }), document.createTextNode(t.fix)),
       el('p', { class: 'hint', text: `Found on ${t.pages} page${t.pages === 1 ? '' : 's'}.` })));
   }
+  const heard = $('res-heard');
+  const bits = [];
+  if (s.asr === 'on') bits.push(s.mediaListenedTo ? `listened to ${s.mediaListenedTo} recording${s.mediaListenedTo === 1 ? '' : 's'} and compared them with their captions` : 'found no recordings of its own to listen to');
+  if (s.asr === 'unavailable') bits.push('could not listen to recordings, because speech checking is not available on this computer');
+  if (s.flashWatched) bits.push(`watched ${s.flashWatched} page${s.flashWatched === 1 ? '' : 's'} for flashing${s.flashFound ? ` (${s.flashFound} flashed too much)` : ''}`);
+  heard.hidden = !bits.length;
+  if (bits.length) heard.textContent = `The check also ${bits.join(', and ')}. Listening and flashing are estimates.`;
   $('open-hear').hidden = !s.hasReading;
   const took = $('res-took');
   took.hidden = s.elapsedSeconds == null;

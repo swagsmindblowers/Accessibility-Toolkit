@@ -78,6 +78,31 @@ try {
 } catch (e) { ocrText = 'ERROR ' + e.message; }
 check('picture text reading works inside the app', /Opening hours 9 to 5 Monday to Friday/.test(ocrText), ocrText.slice(0, 200));
 
+// ---------- speech recognition works inside the app, packaged or not ----------
+// The worker thread, the speech model and the ONNX runtime are the parts most likely to be missing from an installer.
+// The sound is decoded by the app's own browser, then handed to the real worker.
+const speechMp3 = path.join(root, 'speech.mp3');
+let heardText = '';
+try {
+  heardText = await app.evaluate(async ({ app: a, BrowserWindow }, mp3) => {
+    const bi = process.getBuiltinModule;
+    const path = bi('node:path'); const fs = bi('node:fs'); const fsp = bi('node:fs/promises');
+    const req = bi('node:module').createRequire(path.join(a.getAppPath(), 'package.json'));
+    const root0 = fs.existsSync(path.join(a.getAppPath(), 'engine')) ? a.getAppPath() : path.join(a.getAppPath(), '..');
+    const asrMod = req(path.join(root0, 'engine', 'senses', 'asr.mjs'));
+    const bytes = await fsp.readFile(mp3);
+    const win = new BrowserWindow({ show: false });
+    await win.loadURL('about:blank');
+    const b64 = await win.webContents.executeJavaScript(`(async () => { const bin = atob(${JSON.stringify(bytes.toString('base64'))}); const ab = new ArrayBuffer(bin.length); const v = new Uint8Array(ab); for (let i = 0; i < bin.length; i++) v[i] = bin.charCodeAt(i); const ctx = new AudioContext({ sampleRate: 16000 }); const buf = await ctx.decodeAudioData(ab); const d = buf.getChannelData(0); const out = new Uint8Array(new Int16Array(Array.from(d, (x) => Math.max(-1, Math.min(1, x)) * 32767)).buffer); let s = ''; for (let i = 0; i < out.length; i += 0x8000) s += String.fromCharCode.apply(null, out.subarray(i, i + 0x8000)); return btoa(s); })()`);
+    win.destroy();
+    const pcm = new Int16Array(Buffer.from(b64, 'base64').buffer.slice(0));
+    const samples = new Float32Array(pcm.length); for (let i = 0; i < pcm.length; i++) samples[i] = pcm[i] / 32768;
+    const asr = await asrMod.createAsr();
+    try { return (await asr.transcribe(samples)).text; } finally { await asr.terminate(); }
+  }, speechMp3);
+} catch (e) { heardText = 'ERROR ' + e.message; }
+check('speech recognition works inside the app (worker, model and runtime are all found)', /fellow Americans/.test(heardText) && /your country/.test(heardText), heardText.slice(0, 200));
+
 // ---------- the page is locked down ----------
 check('the page has no access to Node', (await win.evaluate(() => [typeof require, typeof process, typeof module].join())) === 'undefined,undefined,undefined');
 check('the page can only ask for the named requests', (await win.evaluate(() => Object.keys(window.a11y).sort().join())) === 'attachPhoto,getSession,info,onEvent,openFolder,openLink,openReport,readingPage,readingPages,rebuildReport,runs,savePdf,setStep,startAudit,stopAudit,summary');
@@ -140,6 +165,9 @@ const dirs = await fs.readdir(runs);
 const runDir = path.join(runs, dirs.find((d) => d.startsWith('localhost')));
 const saved = JSON.parse(await fs.readFile(path.join(runDir, 'results.json'), 'utf8'));
 check('results.json records that the owner confirmed permission', saved.consent && saved.consent.ownerConfirmed === true && !!saved.consent.at);
+check('the app listened for and watched flashing on 2 pages for a Quick check, with the speech checker on', saved.crawl.senses.hearing === 2 && saved.crawl.senses.asr === 'on' && saved.pages.filter((p) => p.hearing && p.hearing.flash).length === 2, JSON.stringify(saved.crawl.senses));
+check('the results screen says what listening and flashing covered', /The check also .*watched 2 pages for flashing/.test(await win.locator('#res-heard').innerText()), await win.locator('#res-heard').innerText());
+check('every page has a media inventory', saved.pages.every((p) => p.hearing && Array.isArray(p.hearing.media)));
 check('the app ran the visual pass on 3 pages for a Quick check, and recorded it', saved.crawl.senses.sight === 3 && saved.pages.filter((p) => p.sight).length === 3 && saved.crawl.senses.reading === true, JSON.stringify(saved.crawl.senses));
 check('every photographed page has 8 pictures on disk', (await Promise.all(saved.pages.filter((p) => p.sight).flatMap((p) => p.sight.modes.map((m) => fs.access(path.join(runDir, m.file)).then(() => true, () => false))))).length === 24);
 check('picture text reading ran inside the app and the run says so', saved.crawl.senses.ocr === 'on', saved.crawl.senses.ocr);
