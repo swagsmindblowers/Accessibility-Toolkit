@@ -9,6 +9,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { normaliseWords, wordDifference, parseCaptions, captionWords, uncoveredSpeech, worstCues, toVtt, toText, DRAFT_NOTE } from '../engine/senses/captions.mjs';
+import { analyseFlashes, relativeLuminance } from '../engine/senses/flash.mjs';
+import { embedInfo, mediaLinkKind } from '../engine/senses/embeds.mjs';
 import { ocrImages } from '../engine/senses/sight.mjs';
 import { readableTokens, altCoverage, significant, wordish, createOcr, preflight } from '../engine/senses/ocr.mjs';
 import { rebuildReport } from '../engine/output.mjs';
@@ -228,6 +231,85 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
   const sum = summaryFor({ target: 'https://a.org/', pages: [1, 2], issues: results.issues, thirdPartyIssues: [], cancelled: false }, topThree2);
   check('summary has site, counts and plain top items', sum.site === 'a.org' && sum.pages === 2 && sum.top.every((t) => t.title && t.fix));
   await fs.rm(root, { recursive: true, force: true });
+}
+
+// hearing: pure functions (captions, flashing, embeds)
+{
+  check('words: punctuation, sound descriptions, speaker labels and tags are removed', JSON.stringify(normaliseWords("[MUSIC]\nNARRATOR: Don't stop—now! (laughs) >> <i>Hello</i> there &amp; welcome")) === JSON.stringify(['dont', 'stop', 'now', 'hello', 'there', 'welcome']), JSON.stringify(normaliseWords("[MUSIC]\nNARRATOR: Don't stop—now! (laughs) >> <i>Hello</i> there &amp; welcome")));
+  check('words: music notes and curly apostrophes are handled', JSON.stringify(normaliseWords('♪ la la ♪ It’s fine')) === JSON.stringify(['its', 'fine']));
+  const w = (s) => normaliseWords(s);
+  check('difference: same text is 0, nothing in common is 1, empty against empty is 0, empty against text is 1',
+    wordDifference(w('a b c'), w('a b c')) === 0 && wordDifference(w('one two three'), w('four five six')) === 1 && wordDifference([], []) === 0 && wordDifference([], w('a b')) === 1);
+  check('difference: one wrong word in ten is 0.1, and it does not matter which list is first',
+    Math.abs(wordDifference(w('a b c d e f g h i j'), w('a b c d e f g h i z')) - 0.1) < 1e-9 && wordDifference(w('a b c'), w('a b')) === wordDifference(w('a b'), w('a b c')));
+  check('difference: capitalisation, punctuation and [sound] notes do not count', wordDifference(w('Ask not what your country can do for you.'), w('[applause] ASK NOT, what your country can do for you')) === 0);
+
+  const vtt = '﻿WEBVTT\r\n\r\nNOTE a comment\r\nmore\r\n\r\nintro\r\n00:00:01.000 --> 00:00:03.500 align:start position:0%\r\n<v Ann>Hello <c.yellow>there</c></v>\r\n\r\n00:04.000 --> 00:06.250\r\nSecond line\r\nover two lines\r\n\r\n01:02:03.004 --> 01:02:04.000\r\nAn hour in\r\n';
+  const cues = parseCaptions(vtt);
+  check('captions: WebVTT with a BOM, CRLF, NOTE, ids, settings, tags and mm:ss times parses', cues.length === 3 && cues[0].start === 1 && cues[0].end === 3.5 && cues[0].text === 'Hello there' && cues[1].start === 4 && cues[1].text === 'Second line\nover two lines' && Math.abs(cues[2].start - 3723.004) < 1e-6, JSON.stringify(cues));
+  const srt = '1\n00:00:01,500 --> 00:00:03,000\nFirst\n\n2\n00:00:03,500 --> 00:00:05,000\n<i>Second</i>\n';
+  const sc = parseCaptions(srt);
+  check('captions: SRT with comma times and tags parses', sc.length === 2 && sc[0].start === 1.5 && sc[1].text === 'Second');
+  check('captions: junk and empty input give no cues and no error', parseCaptions('').length === 0 && parseCaptions('not a caption file').length === 0);
+  check('captions: out-of-order cues are put in order', parseCaptions('WEBVTT\n\n00:05.000 --> 00:06.000\nB\n\n00:01.000 --> 00:02.000\nA\n').map((c) => c.text).join('') === 'AB');
+  check('captions: the words of a caption file', JSON.stringify(captionWords(cues).slice(0, 3)) === JSON.stringify(['hello', 'there', 'second']));
+
+  const spoken = [...Array(20)].map((_, i) => ({ text: `w${i}`, start: i * 0.5, end: i * 0.5 + 0.4 }));       // speech from 0 to 10 seconds
+  const half = uncoveredSpeech(spoken, [{ start: 0, end: 5, text: 'x' }], 0.5);
+  check('coverage: captions for the first half leave the second half uncovered, as one stretch', half.total === 20 && half.uncovered >= 8 && half.uncovered <= 10 && half.stretches.length === 1 && half.stretches[0].start >= 5, JSON.stringify(half));
+  check('coverage: full captions leave nothing uncovered', uncoveredSpeech(spoken, [{ start: 0, end: 10.5, text: 'x' }], 0.5).uncovered === 0);
+  check('coverage: no captions at all leaves everything uncovered', uncoveredSpeech(spoken, [], 0.5).share === 1);
+  const worst = worstCues([{ start: 0, end: 3, text: 'ask not what your country can do for you' }, { start: 4, end: 7, text: 'banana smoothie recipe with oats' }],
+    [...'ask not what your country can do for you'.split(' ').map((t, i) => ({ text: t, start: i * 0.3, end: i * 0.3 + 0.2 })), ...'ask what you can do for your country'.split(' ').map((t, i) => ({ text: t, start: 4 + i * 0.4, end: 4.3 + i * 0.4 }))]);
+  check('worst cues: names the caption that disagrees with what was said, and not the one that matches', worst.length === 1 && /banana/.test(worst[0].caption) && /ask what you can do/.test(worst[0].heard), JSON.stringify(worst));
+
+  const draft = toVtt([{ text: 'Ask not what your country can do for you. Ask what you can do for your country, and then do it every single day without fail.', start: 0, end: 10 }, { text: '', start: 10, end: 11 }]);
+  const back = parseCaptions(draft);
+  check('draft: the WebVTT starts with WEBVTT, says it was made by a computer, and parses back', draft.startsWith('WEBVTT') && draft.includes(DRAFT_NOTE) && back.length >= 2);
+  check('draft: long text is split into cues of about 80 characters, in time order, covering the whole span', back.every((c) => c.text.length <= 100) && back.every((c, i) => i === 0 || c.start >= back[i - 1].end - 1e-6) && back[0].start === 0 && Math.abs(back[back.length - 1].end - 10) < 0.01, JSON.stringify(back));
+  check('draft: the text version also carries the warning and has no em dashes', toText([{ text: 'Hello' }]).startsWith(DRAFT_NOTE) && !draft.includes('—') && !DRAFT_NOTE.includes('—'));
+
+  // flashing: a square wave of brightness over part of a 64 cell screen
+  const frames = ({ hz, fps = 60, secs = 3, area = 1, low = 0.05, high = 0.95 }) => {
+    const n = Math.round(fps * secs); const out = [];
+    for (let k = 0; k < n; k++) {
+      const t = k / fps; const on = hz ? Math.floor(t * hz * 2) % 2 : 0;
+      out.push({ t, cells: Array.from({ length: 64 }, (_, c) => (c < area * 64 ? (on ? high : low) : 0.5)) });
+    }
+    return out;
+  };
+  const f8 = analyseFlashes(frames({ hz: 8 }));
+  check('flashing: the whole screen flashing 8 times a second is flagged', f8.flagged && f8.flashesPerSecond >= 6 && f8.reliable, JSON.stringify(f8));
+  check('flashing: 4 flashes a second (more than three) is flagged', analyseFlashes(frames({ hz: 4 })).flagged);
+  check('flashing: 3 flashes a second is not flagged', !analyseFlashes(frames({ hz: 3 })).flagged);
+  check('flashing: 2 flashes a second is not flagged', !analyseFlashes(frames({ hz: 2 })).flagged);
+  const small = analyseFlashes(frames({ hz: 8, area: 0.05 }));
+  check('flashing: a small area (5 per cent of the screen) flashing fast is not flagged', !small.flagged && small.areaMax < 0.1, JSON.stringify(small));
+  check('flashing: a quarter of the screen flashing fast is flagged', analyseFlashes(frames({ hz: 8, area: 0.25 })).flagged);
+  const fade = Array.from({ length: 180 }, (_, k) => ({ t: k / 60, cells: Array(64).fill((k % 60) / 60) }));
+  check('flashing: a slow fade up and down is not flagged', !analyseFlashes(fade).flagged);
+  const slides = Array.from({ length: 180 }, (_, k) => ({ t: k / 60, cells: Array(64).fill(Math.floor(k / 120) % 2 ? 0.9 : 0.1) }));
+  check('flashing: a single change (a slide changing) is not flagged', !analyseFlashes(slides).flagged);
+  check('flashing: two bright shades (0.85 and 1.0) are not flagged, because the darker is not below 0.80', !analyseFlashes(frames({ hz: 8, low: 0.85, high: 1 })).flagged);
+  check('flashing: a small brightness step (under 10 per cent) is not flagged', !analyseFlashes(frames({ hz: 8, low: 0.3, high: 0.38 })).flagged);
+  const burst = frames({ hz: 8, secs: 0.4 });                                   // 6 changes in under half a second
+  const calm = Array.from({ length: 120 }, (_, k) => ({ t: 0.4 + k / 60, cells: Array(64).fill(burst[burst.length - 1].cells[0]) }));
+  check('flashing: a burst of changes inside one second counts even if the rest is calm', analyseFlashes([...burst, ...calm]).changesPerSecond >= 5);
+  const slow = analyseFlashes(frames({ hz: 8, fps: 4 }));
+  check('flashing: a capture taken too slowly says it cannot judge, instead of saying all is well', !slow.reliable && /too slowly/.test(slow.note) && !slow.flagged, JSON.stringify(slow));
+  check('flashing: too few frames says it cannot judge', !analyseFlashes(frames({ hz: 8, secs: 0.03 })).reliable);
+  check('flashing: the report numbers are given (when, how many)', f8.at !== null && f8.changesPerSecond >= 12 && f8.durationSec > 2.9);
+  check('brightness: black is 0, white is 1, mid grey is about 0.22', relativeLuminance(0, 0, 0) === 0 && Math.abs(relativeLuminance(255, 255, 255) - 1) < 1e-9 && Math.abs(relativeLuminance(128, 128, 128) - 0.2159) < 0.002);
+
+  // embeds and media links
+  const yt = embedInfo('https://www.youtube.com/embed/abc?rel=0&autoplay=1');
+  check('embeds: YouTube with autoplay=1 is a video that plays by itself', yt && yt.provider === 'YouTube' && yt.kind === 'video' && yt.autoplay === true);
+  check('embeds: YouTube without autoplay, and with autoplay=0, do not', embedInfo('https://www.youtube-nocookie.com/embed/abc').autoplay === false && embedInfo('https://www.youtube.com/embed/abc?autoplay=0').autoplay === false);
+  check('embeds: Vimeo, Wistia (autoPlay=true), SoundCloud and Spotify are recognised, audio ones as audio',
+    embedInfo('https://player.vimeo.com/video/1?autoplay=true').autoplay === true && embedInfo('https://fast.wistia.net/embed/iframe/x?autoPlay=true').provider === 'Wistia'
+    && embedInfo('https://w.soundcloud.com/player/?url=x').kind === 'audio' && embedInfo('https://open.spotify.com/embed/episode/1').kind === 'audio');
+  check('embeds: an unknown site, a look-alike host and rubbish are not players', embedInfo('https://example.org/embed/1') === null && embedInfo('https://notyoutube.com/embed/1') === null && embedInfo('https://youtube.com.evil.example/x') === null && embedInfo('') === null);
+  check('media links: audio and video files are told apart by their extension, ignoring the query and case', mediaLinkKind('/a/talk.mp3?x=1') === 'audio' && mediaLinkKind('/v/clip.MP4') === 'video' && mediaLinkKind('/page.html') === null && mediaLinkKind('https://x.org/a.m4a#t=5') === 'audio');
 }
 
 // reading sense (screen reader transcript)
