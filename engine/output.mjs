@@ -46,7 +46,7 @@ export async function writeResults(outDir, r, opts = {}) {
   }
   const shotUris = new Map(r.pages.filter((p) => p._shot).map((p) => [p.url, 'data:image/jpeg;base64,' + p._shot.toString('base64')]));
   await fs.writeFile(path.join(outDir, 'results.json'), JSON.stringify({
-    schema: r.schema, cms: r.cms, target: r.target, started: r.started, cancelled: !!r.cancelled,
+    schema: r.schema, toolVersion: r.toolVersion, cms: r.cms, target: r.target, started: r.started, cancelled: !!r.cancelled,
     consent: opts.consent || null, comparison: opts.comparison || null, crawl: r.crawl,
     pages: r.pages.map(({ _shot, _renders, _drafts, ...rest }) => rest),
     issues: serial(r.issues), thirdPartyIssues: serial(r.thirdPartyIssues),
