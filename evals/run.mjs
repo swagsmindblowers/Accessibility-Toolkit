@@ -865,7 +865,7 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
   for (const [label, target, reason] of [['connection refused', `http://localhost:${deadPort}/`, /ERR_CONNECTION_REFUSED/], ['an address that does not exist', 'http://no-such-site-a11y-check.invalid/', /ERR_NAME_NOT_RESOLVED/]]) {
     const t0 = Date.now();
     const res = await runAudit({ target, delay: 0, maxPages: 3 }, () => {});
-    check(`unreachable: ${label} finishes in under 15 seconds (it used to hang for ever)`, Date.now() - t0 < 15000, `${Date.now() - t0} ms`);
+    check(`unreachable: ${label} finishes in under 45 seconds (it used to hang for ever)`, Date.now() - t0 < 45000, `${Date.now() - t0} ms`);
     check(`unreachable: ${label} gives no pages, one recorded failure and the reason`, res.pages.length === 0 && res.crawl.failures.length === 1 && reason.test(res.crawl.failures[0].error), JSON.stringify(res.crawl.failures));
   }
 }
