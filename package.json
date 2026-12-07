@@ -6,7 +6,7 @@
   "description": "Checks a website for accessibility problems and explains them in plain English.",
   "scripts": {
     "audit": "node scanners/audit.mjs",
-    "eval": "node evals/run.mjs",
+    "eval": "node evals/run.mjs && node evals/ai.mjs",
     "app": "electron app/main.mjs",
     "eval:app": "node evals/app-launch.mjs",
     "dist:win": "electron-builder --win nsis --x64 --publish never",
@@ -14,6 +14,7 @@
     "fetch-models": "node tools/fetch-models.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "@axe-core/playwright": "^4.10.0",
     "@huggingface/transformers": "4.3.2",
     "@tesseract.js-data/eng": "1.0.0",
