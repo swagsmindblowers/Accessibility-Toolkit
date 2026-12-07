@@ -24,6 +24,9 @@ import { createOcr } from './senses/ocr.mjs';
 import { playHook, refineCaptionFindings } from './senses/hearing.mjs';
 import { createAsr } from './senses/asr.mjs';
 import { createAiRunner } from './ai/run.mjs';
+import { readFileSync } from 'node:fs';
+
+export const TOOL_VERSION = (() => { try { return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version; } catch { return 'unknown'; } })();
 import { captureFlash, flashFindings } from './senses/flashcapture.mjs';
 import { inPageArgs } from '../scanners/evidence.mjs';
 import {
@@ -406,7 +409,7 @@ export async function runAudit(config, onEvent = () => {}) {
   const cmsCounts = {};
   for (const p of pages) if (p.meta.cms) cmsCounts[p.meta.cms] = (cmsCounts[p.meta.cms] || 0) + 1;
   const cms = Object.entries(cmsCounts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-  return { schema: SCHEMA_VERSION, cms, target, started, cancelled: !!(signal && signal.aborted), crawl, pages, issues, thirdPartyIssues };
+  return { schema: SCHEMA_VERSION, toolVersion: TOOL_VERSION, cms, target, started, cancelled: !!(signal && signal.aborted), crawl, pages, issues, thirdPartyIssues };
   } finally {
     if (ocrToClose) await ocrToClose.terminate().catch(() => {});
     if (asrToClose) await asrToClose.terminate().catch(() => {});

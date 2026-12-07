@@ -44,3 +44,6 @@ select:focus-visible{outline:3px solid #005fcc;outline-offset:3px}
 .hear-lines{padding-left:2rem}
 .hear-lines li{padding:.15rem .4rem;margin:.1rem 0;border-left:6px solid transparent}
 .hear-lines li[aria-current="true"]{border-left-color:var(--ink);background:var(--soft);font-weight:700}
+.foot{max-width:60rem;margin:2rem auto 1rem;padding:1rem;border-top:2px solid var(--ink,#1a1a1a)}
+.foot p{margin:0}
+textarea{display:block;width:100%;font:inherit}

@@ -4,13 +4,15 @@ import { app, BrowserWindow, ipcMain, dialog, shell, Menu, safeStorage } from 'e
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { runAudit } from '../engine/index.mjs';
+import { runAudit, TOOL_VERSION } from '../engine/index.mjs';
 import { writeResults, rebuildReport } from '../engine/output.mjs';
 import { topThree, compareRuns } from '../engine/plain.mjs';
 import { generateSession } from '../session/generate.mjs';
 import { saveSession, loadSession, setStep, progress, attachPhoto } from '../session/store.mjs';
 import { normaliseAddress } from './address.mjs';
+import os from 'node:os';
 import { createKeystore } from './keystore.mjs';
+import { createLog, buildFeedback, runNumbers, MOODS } from './feedback.mjs';
 import { createProvider, REASON_TEXT, KINDS } from '../engine/ai/provider.mjs';
 import { describeConsent, safeHost } from '../engine/ai/consent.mjs';
 import { estimateCost, estimateTokens } from '../engine/ai/cost.mjs';
@@ -39,10 +41,15 @@ async function aiSettings() { return { ...AI_DEFAULTS, ...(await keystore.loadSe
 async function aiKey() { return memoryKey || (await keystore.loadKey()); }
 const typicalCall = estimateTokens({ system: 'x'.repeat(900), user: 'x'.repeat(200), images: [1, 2] }, 300);
 
+const log = createLog();
+log.add('app', `started, version ${TOOL_VERSION}`);
+let lastRun = null; // { host, numbers } for the most recent finished check, kept in memory only
 let win = null;
 let current = null; // { ac, dir } while a check is running
 
-const send = (payload) => { if (win && !win.isDestroyed()) win.webContents.send('audit:event', payload); };
+const send = (payload) => {
+  if (payload && ['finished', 'error', 'log'].includes(payload.type)) log.add(payload.type, payload.message || (payload.empty ? 'finished with no pages' : 'finished'));
+  if (win && !win.isDestroyed()) win.webContents.send('audit:event', payload); };
 
 // Only our own page may call in, and only with folders inside the results folder.
 function guard(e) {
@@ -73,7 +80,7 @@ function createWindow() {
   ]));
 }
 
-ipcMain.handle('app:info', (e) => { guard(e); return { version: app.getVersion(), platform: process.platform, runsRoot, test: TEST }; });
+ipcMain.handle('app:info', (e) => { guard(e); return { version: TOOL_VERSION, alpha: /alpha|0\./.test(TOOL_VERSION), platform: process.platform, runsRoot, test: TEST }; });
 
 ipcMain.handle('audit:start', async (e, { address, size, consent, useAi, aiConsent } = {}) => {
   guard(e);
@@ -101,6 +108,7 @@ ipcMain.handle('audit:start', async (e, { address, size, consent, useAi, aiConse
   await fs.mkdir(dir, { recursive: true });
   const ac = new AbortController();
   current = { ac, dir };
+  log.add('run', `started, size ${size}${ai ? ', AI on' : ''}`);
   (async () => {
     try {
       const results = await runAudit({ target: a.url, maxPages, sitemap: true, concurrency: 2, screenshots: true, senses: { reading: true, sight: SIGHT[size], hearing: HEARING[size], media: MEDIA[size] }, signal: ac.signal, ai }, send);
@@ -111,6 +119,8 @@ ipcMain.handle('audit:start', async (e, { address, size, consent, useAi, aiConse
       }
       const prev = await previousRun(runsRoot, host, dir);
       const comparison = prev ? compareRuns(prev, results) : null;
+      lastRun = { host, numbers: runNumbers({ ...results, crawl: results.crawl }) };
+      log.add('run', `finished: ${results.pages.length} pages`);
       const consent_ = { ownerConfirmed: true, at: new Date().toISOString() };
       await writeResults(dir, results, { comparison, consent: consent_ });
       await saveSession(path.join(dir, 'session.json'), generateSession(results));
@@ -155,7 +165,7 @@ ipcMain.handle('ai:test', async (e) => {
   return r.ok ? { ok: true, host: safeHost(st.baseUrl), unverifiedNote: 'The connection worked. Only your own run can show that the AI judges what it is shown well.' } : { ok: false, reason: r.reason, message: REASON_TEXT[r.reason] || 'The test did not work.' };
 });
 
-ipcMain.handle('audit:stop', (e) => { guard(e); if (current) current.ac.abort(); return { ok: true }; });
+ipcMain.handle('audit:stop', (e) => { guard(e); log.add('run', 'stop pressed'); if (current) current.ac.abort(); return { ok: true }; });
 ipcMain.handle('runs:list', async (e) => { guard(e); return listRuns(runsRoot); });
 ipcMain.handle('runs:summary', async (e, dir) => {
   guard(e);
@@ -177,6 +187,24 @@ ipcMain.handle('reading:page', async (e, { dir, index } = {}) => {
   if (!p || !p.reading || !p.reading.lines) throw new Error('No reading for that page.');
   return { title: p.title || p.url, url: p.url, lines: p.reading.lines, truncated: !!p.reading.truncated, total: p.reading.totalLines };
 });
+
+// Feedback: one small file the tester can read, saved where they can find it.
+ipcMain.handle('feedback:save', async (e, { text, mood, wasTrying, includeHost } = {}) => {
+  guard(e);
+  if (!MOODS.includes(mood)) return { ok: false, field: 'fb-mood', error: 'Please choose how it went.' };
+  if (!String(text || '').trim()) return { ok: false, field: 'fb-text', error: 'Please say a little about what happened.' };
+  const dir = path.join(runsRoot, 'Feedback');
+  await fs.mkdir(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const fb = buildFeedback({ version: TOOL_VERSION, platform: process.platform, osRelease: os.release(), log: log.lines(), text, mood, wasTrying,
+    numbers: lastRun ? lastRun.numbers : null, includeHost: !!includeHost, host: lastRun ? lastRun.host : null });
+  const file = path.join(dir, `feedback-${stamp}.json`);
+  await fs.writeFile(file, JSON.stringify(fb, null, 2));
+  log.add('feedback', 'saved');
+  await openPath(dir);
+  return { ok: true, file, dir };
+});
+ipcMain.handle('feedback:preview', async (e) => { guard(e); return { lines: log.size(), hasRun: !!lastRun, host: lastRun ? lastRun.host : null }; });
 ipcMain.handle('report:open', async (e, dir) => { guard(e); return openPath(path.join(dirArg(runsRoot, dir), 'report.html')); });
 ipcMain.handle('folder:open', async (e, dir) => { guard(e); return openPath(dirArg(runsRoot, dir)); });
 ipcMain.handle('link:open', async (e, url) => {

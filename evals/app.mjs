@@ -106,7 +106,7 @@ check('speech recognition works inside the app (worker, model and runtime are al
 
 // ---------- the page is locked down ----------
 check('the page has no access to Node', (await win.evaluate(() => [typeof require, typeof process, typeof module].join())) === 'undefined,undefined,undefined');
-check('the page can only ask for the named requests', (await win.evaluate(() => Object.keys(window.a11y).sort().join())) === 'aiGet,aiRemoveKey,aiSave,aiTest,attachPhoto,getSession,info,onEvent,openFolder,openLink,openReport,readingPage,readingPages,rebuildReport,runs,savePdf,setStep,startAudit,stopAudit,summary');
+check('the page can only ask for the named requests', (await win.evaluate(() => Object.keys(window.a11y).sort().join())) === 'aiGet,aiRemoveKey,aiSave,aiTest,attachPhoto,feedbackInfo,getSession,info,onEvent,openFolder,openLink,openReport,readingPage,readingPages,rebuildReport,runs,saveFeedback,savePdf,setStep,startAudit,stopAudit,summary');
 check('a folder outside the results folder is refused', await win.evaluate(() => window.a11y.openFolder('/etc').then(() => false, () => true)));
 check('a non-web link is refused', (await win.evaluate(() => window.a11y.openLink('file:///etc/passwd'))).ok === false);
 
@@ -139,6 +139,7 @@ await axeCheck('home with errors showing');
   mock.set({ mode: 'ok', reply });
   check('AI is off by default: the tick box is unticked and nothing is sent', !(await win.isChecked('#use-ai')) && mock.hits === 0);
   await win.click('#open-ai');
+  await win.waitForFunction(() => !document.getElementById('screen-ai').hidden);
   check('AI settings screen opens with its heading focused', (await visibleScreen()) === 'screen-ai' && (await focusedId()) === 'h-ai');
   check('AI settings say plainly that it has not been tested against a real provider', /Not yet verified/.test(await win.locator('#screen-ai .note').innerText()));
   await axeCheck('AI settings');
@@ -199,6 +200,45 @@ await axeCheck('home with errors showing');
   await win.click('#ai-back');
   await mock.close();
   await win.fill('#address', ''); await win.uncheck('#consent'); await win.check('#size-standard');
+}
+
+
+// ---------- alpha: version shown everywhere, and the feedback file ----------
+{
+  const pkgVersion = JSON.parse(await fs.readFile(path.join(here, '..', 'package.json'), 'utf8')).version;
+  await win.waitForFunction(() => /Alpha version \d/.test(document.getElementById('ver').textContent));
+  check('the footer says this is an alpha and shows the version, on the home screen', (await win.locator('#ver').innerText()) === `Alpha version ${pkgVersion}` && (await win.title()).includes(`Alpha ${pkgVersion}`), `ver=${JSON.stringify(await win.locator('#ver').innerText())} title=${JSON.stringify(await win.title())} pkg=${pkgVersion}`);
+  await win.click('#open-ai');
+  await win.waitForFunction(() => !document.getElementById('screen-ai').hidden);
+  check('the footer is still there on another screen', (await visibleScreen()) === 'screen-ai' && await win.locator('#ver').isVisible());
+  await win.click('#ai-back');
+  await win.click('#open-feedback');
+  check('Send feedback opens its own screen with the heading focused', (await visibleScreen()) === 'screen-feedback' && (await focusedId()) === 'h-feedback');
+  check('it says what the file holds and that the tester can read it first', /Notepad/.test(await win.locator('#screen-feedback .note').innerText()) && /does not hold your results/.test(await win.locator('#screen-feedback .note').innerText()));
+  await axeCheck('feedback');
+  for (const z of [2, 4]) { await zoom(z); await noSideways(`feedback at ${z * 100}%`); }
+  await zoom(1);
+  await win.click('#fb-form button[type=submit]');
+  await win.waitForFunction(() => !document.getElementById('fb-mood-error').hidden);
+  check('no choice made: explained, focus on the first choice', /choose/i.test(await win.locator('#fb-mood-error').innerText()) && (await focusedId()) === 'fb-worked');
+  await win.check('#fb-confused');
+  await win.click('#fb-form button[type=submit]');
+  await win.waitForFunction(() => !document.getElementById('fb-text-error').hidden);
+  check('no words written: explained, focus on the box', /little/i.test(await win.locator('#fb-text-error').innerText()) && (await focusedId()) === 'fb-text');
+  await win.fill('#fb-trying', 'run a check on my site');
+  await win.fill('#fb-text', 'I did not know what to press next');
+  const fbDir = path.join(runs, 'Feedback');
+  await win.click('#fb-form button[type=submit]');
+  await win.waitForFunction(() => /^Saved/.test(document.getElementById('fb-message').textContent));
+  const fbFiles = await fs.readdir(fbDir);
+  check('saving writes exactly one file, and the screen says which and where', fbFiles.length === 1 && /^feedback-.*\.json$/.test(fbFiles[0]) && (await win.locator('#fb-message').innerText()).includes(fbFiles[0]) && /whoever gave you the app/.test(await win.locator('#fb-message').innerText()));
+  const fbText = await fs.readFile(path.join(fbDir, fbFiles[0]), 'utf8');
+  const fbj = JSON.parse(fbText);
+  check('the file has the version, the mood, the words and a log, and says what it holds', fbj.app.version === pkgVersion && fbj.mood === 'confused' && fbj.whatHappened.includes('did not know') && fbj.log.length > 0 && /no page content/.test(fbj.note), JSON.stringify({ v: fbj.app && fbj.app.version, m: fbj.mood, n: fbj.log && fbj.log.length, note: fbj.note }));
+  check('the file has no website address, no results and no key', !/localhost:\d+|127\.0\.0\.1|SECRET-MARKER|sk-app/.test(fbText) && fbj.site === null && !/"issues"|"pages":\s*\[/.test(fbText));
+  check('the run numbers in it are counts only', fbj.run && typeof fbj.run.pages === 'number' && !JSON.stringify(fbj.run).includes('http'));
+  await win.click('#fb-back');
+  check('Back returns to where the tester was', (await visibleScreen()) === 'screen-home');
 }
 
 // ---------- a whole check by keyboard only ----------

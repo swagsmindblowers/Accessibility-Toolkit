@@ -1,8 +1,8 @@
 // Screen logic. Plain JavaScript, no framework. Text is always set with textContent, never as HTML.
 'use strict';
 const $ = (id) => document.getElementById(id);
-const SCREENS = ['home', 'progress', 'results', 'session', 'hear', 'ai', 'consent'];
-const TITLES = { home: 'Check your website', progress: 'Checking your website', results: 'Your results', session: 'Check it with a real person', hear: 'Hear a page read aloud', ai: 'AI settings', consent: 'Before anything is sent' };
+const SCREENS = ['home', 'progress', 'results', 'session', 'hear', 'ai', 'consent', 'feedback'];
+const TITLES = { home: 'Check your website', progress: 'Checking your website', results: 'Your results', session: 'Check it with a real person', hear: 'Hear a page read aloud', ai: 'AI settings', consent: 'Before anything is sent', feedback: 'Send feedback' };
 const SEVERITY = { Critical: 'Fix first', High: 'Serious', Medium: 'Moderate', Low: 'Minor' };
 const RESULTS = [['worked', 'It worked'], ['did-not-work', 'It did not work'], ['could-not-do', 'I could not do it']];
 const ESTIMATES = {
@@ -10,6 +10,8 @@ const ESTIMATES = {
   standard: 'A standard check usually takes 10 to 20 minutes. Listening to recordings adds a few more.',
   thorough: 'A thorough check can take 40 minutes to an hour. It is best left running.',
 };
+let appVersion = '';
+let cameFrom = 'home';
 let currentDir = null;
 let doneCount = 0;
 let offEvent = null;
@@ -18,7 +20,7 @@ function announce(text) { const l = $('live'); l.textContent = ''; setTimeout(()
 
 function show(name, message) {
   for (const s of SCREENS) $('screen-' + s).hidden = s !== name;
-  document.title = TITLES[name] + ' | Website Accessibility Check';
+  document.title = TITLES[name] + ' | Website Accessibility Check' + (appVersion ? ` (Alpha ${appVersion})` : '');
   const h = $('screen-' + name).querySelector('h1');
   h.focus();
   window.scrollTo(0, 0);
@@ -337,7 +339,28 @@ $('ses-update').addEventListener('click', async () => {
   $('ses-message').textContent = 'Done. Your answers are in the report under "Confirmed by a person". Open the full report from your results.';
 });
 
+// ---------- feedback ----------
+function currentScreen() { return (SCREENS.find((n) => !$('screen-' + n).hidden)) || 'home'; }
+$('open-feedback').addEventListener('click', async () => {
+  const here = currentScreen();
+  if (here !== 'feedback') cameFrom = here === 'progress' ? 'progress' : here;
+  for (const id of ['fb-mood', 'fb-text']) { $(id + '-error').hidden = true; $(id + '-error').textContent = ''; }
+  $('fb-message').textContent = '';
+  show('feedback');
+});
+$('fb-back').addEventListener('click', () => show(cameFrom === 'feedback' ? 'home' : cameFrom));
+$('fb-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const mood = (document.querySelector('input[name=mood]:checked') || {}).value;
+  const r = await window.a11y.saveFeedback({ mood, text: $('fb-text').value, wasTrying: $('fb-trying').value, includeHost: $('fb-host').checked });
+  if (!r.ok) { const e = $(r.field + '-error'); e.textContent = r.error; e.hidden = false; (r.field === 'fb-mood' ? $('fb-worked') : $('fb-text')).focus(); return; }
+  $('fb-message').textContent = `Saved. The file is "${r.file.split(/[\\/]/).pop()}" in the Feedback folder, which has been opened for you. Please send that file to whoever gave you the app.`;
+  announce('Your feedback file is saved.');
+  $('fb-text').value = ''; $('fb-trying').value = '';
+});
+
 // ---------- start ----------
+window.a11y.info().then((i) => { appVersion = i.version; $('ver').textContent = `Alpha version ${i.version}`; document.title = document.title + ` (Alpha ${i.version})`; });
 offEvent = window.a11y.onEvent(onEvent);
 updateEstimate();
 loadRuns().then(() => { $('h-home').focus(); });

@@ -94,6 +94,26 @@
     </div>
   </section>
 
+  <section id="screen-feedback" aria-labelledby="h-feedback" hidden>
+    <h1 id="h-feedback" tabindex="-1">Send feedback</h1>
+    <p>Thank you for trying this early version. Tell us what happened, in your own words. When you press Save, the app writes one small file and opens the folder it is in. Please send that file to whoever gave you the app.</p>
+    <p class="note" role="note">The file holds what you type here, the app version, your Windows version and a short list of what the app did. It does not hold your results, the pages that were checked or any AI key. You can open it in Notepad and read it before you send it. Websites are only named in it if you tick the box below.</p>
+    <form id="fb-form" novalidate>
+      <fieldset aria-describedby="fb-mood-error">
+        <legend>How did it go?</legend>
+        <p class="radio"><input type="radio" id="fb-worked" name="mood" value="worked"><label for="fb-worked">It worked</label></p>
+        <p class="radio"><input type="radio" id="fb-confused" name="mood" value="confused"><label for="fb-confused">It confused me</label></p>
+        <p class="radio"><input type="radio" id="fb-broke" name="mood" value="broke"><label for="fb-broke">It broke or did something wrong</label></p>
+        <p id="fb-mood-error" class="error" hidden></p>
+      </fieldset>
+      <div class="field"><label for="fb-trying">What were you trying to do?</label><input id="fb-trying" type="text" maxlength="300"></div>
+      <div class="field"><label for="fb-text">What happened?</label><textarea id="fb-text" rows="6" maxlength="4000" aria-describedby="fb-text-error"></textarea><p id="fb-text-error" class="error" hidden></p></div>
+      <div class="field"><p class="check"><input type="checkbox" id="fb-host"><label for="fb-host">Include the name of the website I last checked</label></p></div>
+      <p id="fb-message" class="hint" role="status"></p>
+      <div class="actions"><button type="submit" class="primary">Save my feedback file</button><button type="button" id="fb-back">Back</button></div>
+    </form>
+  </section>
+
   <section id="screen-progress" aria-labelledby="h-progress" hidden>
     <h1 id="h-progress" tabindex="-1">Checking your website</h1>
     <p id="progress-site"></p>
@@ -170,6 +190,7 @@
     <div id="steps"></div>
   </section>
 </main>
+<footer class="foot"><p><span id="ver">Alpha version</span>. An early test version: it may be wrong, and it does not show that a website is accessible. <button type="button" id="open-feedback">Send feedback</button></p></footer>
 <script src="app.js"></script>
 </body>
 </html>

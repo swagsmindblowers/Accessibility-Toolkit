@@ -6,7 +6,7 @@
   "description": "Checks a website for accessibility problems and explains them in plain English.",
   "scripts": {
     "audit": "node scanners/audit.mjs",
-    "eval": "node evals/run.mjs && node evals/ai.mjs",
+    "eval": "node evals/run.mjs && node evals/ai.mjs && node evals/alpha.mjs",
     "app": "electron app/main.mjs",
     "eval:app": "node evals/app-launch.mjs",
     "dist:win": "electron-builder --win nsis --x64 --publish never",
