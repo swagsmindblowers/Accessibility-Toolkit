@@ -239,6 +239,14 @@ await axeCheck('home with errors showing');
   check('the run numbers in it are counts only', fbj.run && typeof fbj.run.pages === 'number' && !JSON.stringify(fbj.run).includes('http'));
   await win.click('#fb-back');
   check('Back returns to where the tester was', (await visibleScreen()) === 'screen-home');
+  await win.click('#open-help');
+  await win.waitForFunction(() => !document.getElementById('screen-help').hidden);
+  check('Help opens with its heading focused and covers install warnings, uninstall and the limits', (await focusedId()) === 'h-help' && /protected your PC/.test(await win.locator('#screen-help').innerText()) && /Uninstall/.test(await win.locator('#screen-help').innerText()) && /cannot tell you/.test(await win.locator('#screen-help').innerText()));
+  await axeCheck('help');
+  for (const z of [2, 4]) { await zoom(z); await noSideways(`help at ${z * 100}%`); }
+  await zoom(1);
+  await win.click('#help-back');
+  check('Back from Help returns to the home screen', (await visibleScreen()) === 'screen-home');
 }
 
 // ---------- a whole check by keyboard only ----------

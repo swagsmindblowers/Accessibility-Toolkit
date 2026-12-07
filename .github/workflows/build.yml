@@ -7,6 +7,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_alpha_tag:
+        description: 'Optional. A tag such as v0.6.0-alpha.1. If set, a DRAFT pre-release with the installer attached is created. It is never published automatically.'
+        required: false
+        default: ''
 
 jobs:
   test-linux:
@@ -69,12 +74,66 @@ jobs:
         run: npm run dist:win
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      - name: Test the packaged app (the real .exe, not the source tree)
+      - name: Silent install (the real installer, as a tester would run it)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\Website-Accessibility-Check-Setup-*.exe | Select-Object -First 1
+          if (-not $setup) { throw 'The installer was not built.' }
+          Write-Host "Installing $($setup.Name) ($([math]::Round($setup.Length/1MB)) MB)"
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          Write-Host "Installer exit code: $($p.ExitCode)"
+          $exe = $null
+          for ($i = 0; $i -lt 30 -and -not $exe; $i++) {
+            $exe = Get-ChildItem -Path "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'website-accessibility-check.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $exe) { Start-Sleep -Seconds 2 }
+          }
+          if (-not $exe) { throw 'Installed app not found under %LOCALAPPDATA%\Programs.' }
+          Write-Host "Installed at $($exe.FullName)"
+          "INSTALLED_EXE=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # a stand-in for a tester's saved results: uninstalling must leave it alone
+          $keep = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Accessibility Checks'
+          New-Item -ItemType Directory -Force -Path $keep | Out-Null
+          Set-Content -Path (Join-Path $keep 'keep-me.txt') -Value 'tester results'
+      - name: Test the INSTALLED app (the installed .exe, not the source tree)
         run: npm run eval:app
         env:
-          A11Y_APP_BINARY: ${{ github.workspace }}\dist\win-unpacked\website-accessibility-check.exe
+          A11Y_APP_BINARY: ${{ env.INSTALLED_EXE }}
+      - name: Silent uninstall
+        shell: pwsh
+        run: |
+          $dir = Split-Path $env:INSTALLED_EXE
+          $un = Get-ChildItem -Path $dir -Filter 'Uninstall*.exe' | Select-Object -First 1
+          if (-not $un) { throw "No uninstaller found in $dir" }
+          Start-Process -FilePath $un.FullName -ArgumentList '/S' -Wait | Out-Null
+          # the uninstaller hands over to a temporary copy, so wait for the files to go
+          for ($i = 0; $i -lt 60 -and (Test-Path $env:INSTALLED_EXE); $i++) { Start-Sleep -Seconds 2 }
+          if (Test-Path $env:INSTALLED_EXE) { throw 'The app is still installed after the silent uninstall.' }
+          $keep = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Accessibility Checks\keep-me.txt'
+          if (-not (Test-Path $keep)) { throw 'The uninstaller deleted the tester results folder.' }
+          Write-Host 'Uninstalled cleanly, and the results folder was left alone.'
       - uses: actions/upload-artifact@v4
         with:
           name: windows-installer
           path: dist/Website-Accessibility-Check-Setup-*.exe
           if-no-files-found: error
+
+  publish-alpha:
+    # Only when someone starts the workflow by hand and gives a tag. Creates a DRAFT pre-release: nothing is public.
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.publish_alpha_tag != ''
+    needs: [build-windows, test-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: windows-installer, path: installer }
+      - name: Checksums and draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.publish_alpha_tag }}
+        run: |
+          cd installer
+          sha256sum *.exe > SHA256SUMS.txt
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --prerelease --target "$GITHUB_SHA" \
+            --title "Alpha $TAG" --notes "Early test version. Unsigned: Windows will show 'Windows protected your PC'. Choose More info, then Run anyway. See docs/alpha-tester-guide.md." \
+            *.exe SHA256SUMS.txt

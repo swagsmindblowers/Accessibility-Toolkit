@@ -3,7 +3,7 @@
 Audit-to-remediation toolkit for charity websites. It wraps free open source scanners and adds the checks they lack.
 
 ## For website owners
-No technical knowledge needed: see [docs/for-website-owners.md](docs/for-website-owners.md). The Windows installer is built by the workflow in `.github/workflows/build.yml` (see "Desktop app" below).
+No technical knowledge needed: see [docs/for-website-owners.md](docs/for-website-owners.md). The Windows installer is built by the workflow in `.github/workflows/build.yml` (see "Desktop app" below). Testers: [docs/alpha-tester-guide.md](docs/alpha-tester-guide.md). The app has a Send feedback button that saves one small file (no page content, no results, no keys) to send back, and a Help screen. The workflow installs the built installer silently on Windows, runs the app test against the installed copy, and uninstalls it; a hand-started run with a tag creates a draft pre-release (never public).
 
 ## What it does
 - Crawls a site (same site only, www and non-www treated as one, 500 ms delay, identifiable user agent, honours robots.txt) and runs **axe-core** (WCAG 2.0 to 2.2 A and AA plus best practice) on each page.

@@ -67,7 +67,7 @@ const plainError = (err) => (err && err.code === 'NO_BROWSER'
 function createWindow() {
   win = new BrowserWindow({
     width: 1000, height: 820, minWidth: 360, minHeight: 480, show: !TEST || process.env.A11Y_SHOW === '1',
-    title: 'Website Accessibility Check',
+    title: 'Website Accessibility Check', icon: path.join(here, '..', 'build', 'icon.png'),
     webPreferences: { preload: path.join(here, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

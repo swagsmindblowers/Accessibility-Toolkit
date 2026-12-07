@@ -1,8 +1,8 @@
 // Screen logic. Plain JavaScript, no framework. Text is always set with textContent, never as HTML.
 'use strict';
 const $ = (id) => document.getElementById(id);
-const SCREENS = ['home', 'progress', 'results', 'session', 'hear', 'ai', 'consent', 'feedback'];
-const TITLES = { home: 'Check your website', progress: 'Checking your website', results: 'Your results', session: 'Check it with a real person', hear: 'Hear a page read aloud', ai: 'AI settings', consent: 'Before anything is sent', feedback: 'Send feedback' };
+const SCREENS = ['home', 'progress', 'results', 'session', 'hear', 'ai', 'consent', 'feedback', 'help'];
+const TITLES = { home: 'Check your website', progress: 'Checking your website', results: 'Your results', session: 'Check it with a real person', hear: 'Hear a page read aloud', ai: 'AI settings', consent: 'Before anything is sent', feedback: 'Send feedback', help: 'Help for testers' };
 const SEVERITY = { Critical: 'Fix first', High: 'Serious', Medium: 'Moderate', Low: 'Minor' };
 const RESULTS = [['worked', 'It worked'], ['did-not-work', 'It did not work'], ['could-not-do', 'I could not do it']];
 const ESTIMATES = {
@@ -348,6 +348,9 @@ $('open-feedback').addEventListener('click', async () => {
   $('fb-message').textContent = '';
   show('feedback');
 });
+$('open-help').addEventListener('click', () => { const here = currentScreen(); if (here !== 'help' && here !== 'feedback') cameFrom = here; show('help'); });
+$('help-back').addEventListener('click', () => show(cameFrom));
+$('help-feedback').addEventListener('click', () => $('open-feedback').click());
 $('fb-back').addEventListener('click', () => show(cameFrom === 'feedback' ? 'home' : cameFrom));
 $('fb-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();

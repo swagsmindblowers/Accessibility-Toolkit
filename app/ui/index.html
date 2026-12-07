@@ -114,6 +114,35 @@
     </form>
   </section>
 
+  <section id="screen-help" aria-labelledby="h-help" hidden>
+    <h1 id="h-help" tabindex="-1">Help for testers</h1>
+    <p>This is an early test version. It will have rough edges, and finding them is the point. It is not a certificate, and it cannot show that a website is accessible.</p>
+    <h2>Ten minutes of testing</h2>
+    <ol>
+      <li>Type the address of a website you run, choose Quick, tick the permission box and start. Did you know what to do at each step?</li>
+      <li>While it runs, read the messages. Do they make sense?</li>
+      <li>When it finishes, read "The things that matter most". Do you understand each one, and what you would do about it?</li>
+      <li>Open the full report. Is anything missing, wrong or confusing?</li>
+      <li>Choose "Hear a page read aloud" and listen for a minute.</li>
+      <li>Choose "Check it with a real person" and try one step.</li>
+      <li>Press "Send feedback" and tell us how it went.</li>
+    </ol>
+    <h2>If something goes wrong</h2>
+    <ul>
+      <li>If Windows said "Windows protected your PC" when you installed: that is because the app is new and not yet signed. It does not mean something is wrong.</li>
+      <li>Your results are saved in your Documents folder, in "Accessibility Checks". You can delete them at any time.</li>
+      <li>To remove the app: Settings, Apps, "Website Accessibility Check", Uninstall.</li>
+    </ul>
+    <h2>What it cannot tell you</h2>
+    <ul>
+      <li>That a website is accessible or meets the law.</li>
+      <li>Anything about PDFs, pages behind a login, or pages it did not visit.</li>
+      <li>Whether its guesses are right: please check what it says by eye. Listening to recordings, flashing and the optional AI check are estimates or opinions.</li>
+      <li>It only works in English.</li>
+    </ul>
+    <div class="actions"><button type="button" id="help-feedback" class="primary">Send feedback</button><button type="button" id="help-back">Back</button></div>
+  </section>
+
   <section id="screen-progress" aria-labelledby="h-progress" hidden>
     <h1 id="h-progress" tabindex="-1">Checking your website</h1>
     <p id="progress-site"></p>
@@ -190,7 +219,7 @@
     <div id="steps"></div>
   </section>
 </main>
-<footer class="foot"><p><span id="ver">Alpha version</span>. An early test version: it may be wrong, and it does not show that a website is accessible. <button type="button" id="open-feedback">Send feedback</button></p></footer>
+<footer class="foot"><p><span id="ver">Alpha version</span>. An early test version: it may be wrong, and it does not show that a website is accessible. <button type="button" id="open-feedback">Send feedback</button> <button type="button" id="open-help">Help</button></p></footer>
 <script src="app.js"></script>
 </body>
 </html>
