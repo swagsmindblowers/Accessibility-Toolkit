@@ -94,7 +94,10 @@ ipcMain.handle('audit:start', async (e, { address, size, consent, useAi, aiConse
     ai = { enabled: true, settings: { ...st, apiKey: key }, consent: { accepted: true, provider: st.kind, model: st.model, at: new Date().toISOString() }, cap: st.cap, maxCalls: AI_CALLS[size], cacheDir: path.join(app.getPath('userData'), 'ai', 'cache') };
   }
   const host = new URL(a.url).host;
-  const dir = path.join(runsRoot, runFolderName(host));
+  // two checks of one site in the same minute must not share a folder, or the second would overwrite the first
+  const base = path.join(runsRoot, runFolderName(host));
+  let dir = base;
+  for (let n = 2; await fs.access(dir).then(() => true, () => false); n++) dir = `${base}-${n}`;
   await fs.mkdir(dir, { recursive: true });
   const ac = new AbortController();
   current = { ac, dir };
