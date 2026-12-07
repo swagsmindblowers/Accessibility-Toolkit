@@ -155,6 +155,7 @@ await axeCheck('home with errors showing');
   check('a missing model name is explained and focus goes to it', /model/i.test(await win.locator('#ai-model-error').innerText()) && (await focusedId()) === 'ai-model');
   await win.fill('#ai-model', 'm1'); await win.fill('#ai-key', KEY); await win.fill('#ai-in', '3'); await win.fill('#ai-out', '15'); await win.fill('#ai-cap', '1');
   await win.click('#ai-form button[type=submit]');
+  await win.waitForFunction(() => /^Saved/.test(document.getElementById('ai-message').textContent));
   check('saving works and the key field is cleared and never shown again', (await win.locator('#ai-message').innerText()).startsWith('Saved') && (await win.inputValue('#ai-key')) === '' && /saved on this computer/.test(await win.locator('#ai-key-hint').innerText()), `message=${JSON.stringify(await win.locator('#ai-message').innerText())} hint=${JSON.stringify(await win.locator('#ai-key-hint').innerText())}`);
   const dataDir = await app.evaluate(({ app: a }) => a.getPath('userData'));
   const aiFiles = async (d) => { const out = []; const walk = async (x) => { for (const e of await fs.readdir(x, { withFileTypes: true }).catch(() => [])) { const f = path.join(x, e.name); if (e.isDirectory()) await walk(f); else out.push(f); } }; await walk(d); return out; };
