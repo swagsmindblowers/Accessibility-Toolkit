@@ -102,8 +102,9 @@ $('ai-form').addEventListener('submit', async (ev) => {
   if (!r.ok) {
     const e = $((r.field || 'ai-model') + '-error'); e.textContent = r.error; e.hidden = false; ($(r.field === 'ai-url' ? 'ai-url' : 'ai-model')).focus(); return;
   }
-  $('ai-message').textContent = 'Saved.' + (r.note ? ' ' + r.note : ''); announce('Saved.');
+  // update the key line first, then say "Saved", so nobody (or any test) sees the message before the screen is up to date
   const g = await window.a11y.aiGet(); $('ai-key-hint').textContent = g.hasKey ? (g.keyIsSessionOnly ? KEY_HINT.session : KEY_HINT.saved) : KEY_HINT.none; $('ai-key').value = ''; $('ai-remove').disabled = !g.hasKey;
+  $('ai-message').textContent = 'Saved.' + (r.note ? ' ' + r.note : ''); announce('Saved.');
 });
 $('ai-remove').addEventListener('click', async () => { await window.a11y.aiRemoveKey(); $('ai-key-hint').textContent = KEY_HINT.none; $('ai-remove').disabled = true; $('ai-message').textContent = 'Your saved key has been removed.'; announce('Key removed.'); });
 $('ai-test').addEventListener('click', async () => {
