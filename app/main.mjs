@@ -1,6 +1,6 @@
 // Desktop app: the window, and the handful of things the page is allowed to ask for.
 // Test switches (used only by evals/app.mjs): A11Y_APP_TEST=1, A11Y_RUNS_DIR, A11Y_TEST_PHOTO.
-import { app, BrowserWindow, ipcMain, dialog, shell, Menu } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, shell, Menu, safeStorage } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -10,6 +10,10 @@ import { topThree, compareRuns } from '../engine/plain.mjs';
 import { generateSession } from '../session/generate.mjs';
 import { saveSession, loadSession, setStep, progress, attachPhoto } from '../session/store.mjs';
 import { normaliseAddress } from './address.mjs';
+import { createKeystore } from './keystore.mjs';
+import { createProvider, REASON_TEXT, KINDS } from '../engine/ai/provider.mjs';
+import { describeConsent, safeHost } from '../engine/ai/consent.mjs';
+import { estimateCost, estimateTokens } from '../engine/ai/cost.mjs';
 import { runFolderName, inside, listRuns, previousRun, summaryFor } from './runs.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -23,6 +27,17 @@ const SIGHT = { quick: 3, standard: 10, thorough: 25 };
 // how many pages get the listening and flashing pass, and how many recordings are listened to in all
 const HEARING = { quick: 2, standard: 6, thorough: 15 };
 const MEDIA = { quick: 1, standard: 3, thorough: 6 };
+
+// AI settings: everything except the key lives in a plain settings file; the key is encrypted by the operating system.
+// In the test run only, a fake encryptor stands in, because a virtual display has no key store.
+const fakeSafe = { isEncryptionAvailable: () => true, encryptString: (t) => Buffer.from([...Buffer.from(t)].reverse()), decryptString: (b) => Buffer.from([...b].reverse()).toString() };
+const keystore = createKeystore(path.join(app.getPath('userData'), 'ai'), TEST && process.env.A11Y_TEST_SAFESTORAGE === '1' ? fakeSafe : safeStorage);
+let memoryKey = null; // a key the owner chose to use for this session only, never written anywhere
+const AI_CALLS = { quick: 10, standard: 30, thorough: 80 };
+const AI_DEFAULTS = { kind: 'anthropic', baseUrl: '', model: '', prices: { inputPerM: 0, outputPerM: 0 }, cap: 1, timeoutMs: 45000 };
+async function aiSettings() { return { ...AI_DEFAULTS, ...(await keystore.loadSettings()) }; }
+async function aiKey() { return memoryKey || (await keystore.loadKey()); }
+const typicalCall = estimateTokens({ system: 'x'.repeat(900), user: 'x'.repeat(200), images: [1, 2] }, 300);
 
 let win = null;
 let current = null; // { ac, dir } while a check is running
@@ -60,7 +75,7 @@ function createWindow() {
 
 ipcMain.handle('app:info', (e) => { guard(e); return { version: app.getVersion(), platform: process.platform, runsRoot, test: TEST }; });
 
-ipcMain.handle('audit:start', async (e, { address, size, consent } = {}) => {
+ipcMain.handle('audit:start', async (e, { address, size, consent, useAi, aiConsent } = {}) => {
   guard(e);
   // Mistakes are reported in the order the fields appear on the screen, so focus moves top to bottom.
   const a = normaliseAddress(address);
@@ -69,6 +84,15 @@ ipcMain.handle('audit:start', async (e, { address, size, consent } = {}) => {
   if (!maxPages) return { ok: false, field: 'size', error: 'Please choose how thorough the check should be.' };
   if (!consent) return { ok: false, field: 'consent', error: 'Please tick the box to confirm you own this website or have permission to test it.' };
   if (current) return { ok: false, error: 'A check is already running.' };
+  let ai = null;
+  if (useAi) {
+    const st = await aiSettings(); const key = await aiKey();
+    const problem = !KINDS.includes(st.kind) ? 'AI checking is not set up yet.' : !st.model ? 'Please choose an AI model in the AI settings first.' : (!key && !st.keyOptional) ? 'Please save your AI key in the AI settings first.' : null;
+    if (problem) return { ok: false, field: 'ai', error: problem };
+    const plan = { maxCalls: AI_CALLS[size], cap: st.cap, estimatedCost: Math.round(AI_CALLS[size] * estimateCost(typicalCall, st.prices) * 10000) / 10000 };
+    if (!aiConsent) return { ok: false, needConsent: true, consent: describeConsent(st, plan) };
+    ai = { enabled: true, settings: { ...st, apiKey: key }, consent: { accepted: true, provider: st.kind, model: st.model, at: new Date().toISOString() }, cap: st.cap, maxCalls: AI_CALLS[size], cacheDir: path.join(app.getPath('userData'), 'ai', 'cache') };
+  }
   const host = new URL(a.url).host;
   const dir = path.join(runsRoot, runFolderName(host));
   await fs.mkdir(dir, { recursive: true });
@@ -76,7 +100,7 @@ ipcMain.handle('audit:start', async (e, { address, size, consent } = {}) => {
   current = { ac, dir };
   (async () => {
     try {
-      const results = await runAudit({ target: a.url, maxPages, sitemap: true, concurrency: 2, screenshots: true, senses: { reading: true, sight: SIGHT[size], hearing: HEARING[size], media: MEDIA[size] }, signal: ac.signal }, send);
+      const results = await runAudit({ target: a.url, maxPages, sitemap: true, concurrency: 2, screenshots: true, senses: { reading: true, sight: SIGHT[size], hearing: HEARING[size], media: MEDIA[size] }, signal: ac.signal, ai }, send);
       if (results.pages.length === 0) {
         await fs.rm(dir, { recursive: true, force: true });
         send({ type: 'finished', empty: true, message: results.cancelled ? 'The check was stopped before any page was checked.' : 'No pages could be checked. Please check the address and your internet connection.' });
@@ -94,6 +118,38 @@ ipcMain.handle('audit:start', async (e, { address, size, consent } = {}) => {
     } finally { current = null; }
   })();
   return { ok: true, dir };
+});
+
+ipcMain.handle('ai:get', async (e) => {
+  guard(e);
+  const st = await aiSettings();
+  return { settings: st, hasKey: !!memoryKey || await keystore.hasKey(), keyIsSessionOnly: !!memoryKey, canSaveKey: keystore.available(), kinds: KINDS };
+});
+ipcMain.handle('ai:save', async (e, { settings, key } = {}) => {
+  guard(e);
+  const s = settings || {};
+  if (!KINDS.includes(s.kind)) return { ok: false, error: 'Please choose a provider.' };
+  const num = (v, d) => (Number.isFinite(+v) && +v >= 0 ? +v : d);
+  const clean = { kind: s.kind, baseUrl: String(s.baseUrl || '').trim(), model: String(s.model || '').trim(), cap: num(s.cap, 1), keyOptional: !!s.keyOptional,
+    prices: { inputPerM: num(s.prices && s.prices.inputPerM, 0), outputPerM: num(s.prices && s.prices.outputPerM, 0) }, timeoutMs: 45000 };
+  if (clean.baseUrl && !/^https?:\/\//i.test(clean.baseUrl)) return { ok: false, field: 'ai-url', error: 'The address must start with http:// or https://.' };
+  if (!clean.model) return { ok: false, field: 'ai-model', error: 'Please type the name of the model to use.' };
+  await keystore.saveSettings(clean);
+  let note = '';
+  if (key && String(key).trim()) {
+    const r = await keystore.saveKey(key);
+    if (r.ok) memoryKey = null; else { memoryKey = String(key).trim(); note = r.reason + ' It will be used until you close the app.'; }
+  }
+  return { ok: true, note };
+});
+ipcMain.handle('ai:removeKey', async (e) => { guard(e); memoryKey = null; await keystore.removeKey(); return { ok: true }; });
+// One tiny call, to see whether the settings work. This is the only live path that cannot be checked by the app's own tests.
+ipcMain.handle('ai:test', async (e) => {
+  guard(e);
+  const st = await aiSettings(); const key = await aiKey();
+  const provider = createProvider({ ...st, apiKey: key, timeoutMs: 20000 });
+  const r = await provider.judge({ system: 'Reply with exactly {"ok":true} and nothing else.', user: 'ping', images: [], schema: { type: 'object', required: ['ok'], properties: { ok: { type: 'boolean' } } }, maxOutputTokens: 20 });
+  return r.ok ? { ok: true, host: safeHost(st.baseUrl), unverifiedNote: 'The connection worked. Only your own run can show that the AI judges what it is shown well.' } : { ok: false, reason: r.reason, message: REASON_TEXT[r.reason] || 'The test did not work.' };
 });
 
 ipcMain.handle('audit:stop', (e) => { guard(e); if (current) current.ac.abort(); return { ok: true }; });

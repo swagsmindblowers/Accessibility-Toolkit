@@ -1,8 +1,8 @@
 // Screen logic. Plain JavaScript, no framework. Text is always set with textContent, never as HTML.
 'use strict';
 const $ = (id) => document.getElementById(id);
-const SCREENS = ['home', 'progress', 'results', 'session', 'hear'];
-const TITLES = { home: 'Check your website', progress: 'Checking your website', results: 'Your results', session: 'Check it with a real person', hear: 'Hear a page read aloud' };
+const SCREENS = ['home', 'progress', 'results', 'session', 'hear', 'ai', 'consent'];
+const TITLES = { home: 'Check your website', progress: 'Checking your website', results: 'Your results', session: 'Check it with a real person', hear: 'Hear a page read aloud', ai: 'AI settings', consent: 'Before anything is sent' };
 const SEVERITY = { Critical: 'Fix first', High: 'Serious', Medium: 'Moderate', Low: 'Minor' };
 const RESULTS = [['worked', 'It worked'], ['did-not-work', 'It did not work'], ['could-not-do', 'I could not do it']];
 const ESTIMATES = {
@@ -26,7 +26,7 @@ function show(name, message) {
 }
 
 function clearErrors() {
-  for (const id of ['address', 'size', 'consent', 'form']) {
+  for (const id of ['address', 'size', 'consent', 'ai', 'form']) {
     const e = $(id + '-error'); e.hidden = true; e.textContent = '';
   }
   $('address').removeAttribute('aria-invalid');
@@ -34,9 +34,9 @@ function clearErrors() {
 }
 
 function showError(field, text) {
-  const id = ['address', 'size', 'consent'].includes(field) ? field : 'form';
+  const id = ['address', 'size', 'consent', 'ai'].includes(field) ? field : 'form';
   const e = $(id + '-error'); e.textContent = text; e.hidden = false;
-  const target = id === 'address' ? $('address') : id === 'consent' ? $('consent') : id === 'size' ? document.querySelector('input[name=size]:checked') || $('size-quick') : null;
+  const target = id === 'address' ? $('address') : id === 'consent' ? $('consent') : id === 'ai' ? $('use-ai') : id === 'size' ? document.querySelector('input[name=size]:checked') || $('size-quick') : null;
   if (target) { if (id !== 'size') target.setAttribute('aria-invalid', 'true'); target.focus(); } else announce(text);
 }
 
@@ -64,16 +64,66 @@ async function loadRuns() {
 $('form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   clearErrors();
-  const r = await window.a11y.startAudit({
-    address: $('address').value, size: document.querySelector('input[name=size]:checked').value, consent: $('consent').checked,
-  });
+  const r = await startWith(false);
+  if (r.needConsent) { showConsent(r.consent); return; }
   if (!r.ok) { showError(r.field, r.error); return; }
+  began(r);
+});
+const startWith = (aiConsent) => window.a11y.startAudit({
+  address: $('address').value, size: document.querySelector('input[name=size]:checked').value, consent: $('consent').checked, useAi: $('use-ai').checked, aiConsent,
+});
+function began(r) {
   currentDir = r.dir;
   doneCount = 0;
   $('bar').value = 0; $('bar').max = 100;
   $('progress-site').textContent = `Website: ${new URL(/^https?:/i.test($('address').value) ? $('address').value : 'https://' + $('address').value.trim()).host}`;
   $('progress-text').textContent = 'Getting ready';
   show('progress', 'The check has started.');
+}
+
+// ---------- AI: settings and consent ----------
+const KEY_HINT = { saved: 'A key is saved on this computer, protected by Windows. Type a new one to replace it.', session: 'A key is held for this session only. This computer could not protect a saved key.', none: 'No key saved yet.' };
+function clearAiErrors() { for (const id of ['ai-url', 'ai-model']) { const e = $(id + '-error'); e.hidden = true; e.textContent = ''; } }
+async function openAi() {
+  clearAiErrors(); $('ai-message').textContent = ''; $('ai-key').value = '';
+  const g = await window.a11y.aiGet();
+  const st = g.settings;
+  $('ai-kind').value = st.kind; $('ai-url').value = st.baseUrl || ''; $('ai-model').value = st.model || '';
+  $('ai-in').value = String(st.prices.inputPerM || ''); $('ai-out').value = String(st.prices.outputPerM || ''); $('ai-cap').value = String(st.cap);
+  $('ai-key-hint').textContent = g.hasKey ? (g.keyIsSessionOnly ? KEY_HINT.session : KEY_HINT.saved) : KEY_HINT.none;
+  $('ai-remove').disabled = !g.hasKey;
+  show('ai');
+}
+$('open-ai').addEventListener('click', openAi);
+$('ai-back').addEventListener('click', () => show('home'));
+$('ai-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault(); clearAiErrors();
+  const r = await window.a11y.aiSave({ key: $('ai-key').value, settings: { kind: $('ai-kind').value, baseUrl: $('ai-url').value, model: $('ai-model').value, cap: $('ai-cap').value, prices: { inputPerM: $('ai-in').value, outputPerM: $('ai-out').value } } });
+  if (!r.ok) {
+    const e = $((r.field || 'ai-model') + '-error'); e.textContent = r.error; e.hidden = false; ($(r.field === 'ai-url' ? 'ai-url' : 'ai-model')).focus(); return;
+  }
+  $('ai-message').textContent = 'Saved.' + (r.note ? ' ' + r.note : ''); announce('Saved.');
+  const g = await window.a11y.aiGet(); $('ai-key-hint').textContent = g.hasKey ? (g.keyIsSessionOnly ? KEY_HINT.session : KEY_HINT.saved) : KEY_HINT.none; $('ai-key').value = ''; $('ai-remove').disabled = !g.hasKey;
+});
+$('ai-remove').addEventListener('click', async () => { await window.a11y.aiRemoveKey(); $('ai-key-hint').textContent = KEY_HINT.none; $('ai-remove').disabled = true; $('ai-message').textContent = 'Your saved key has been removed.'; announce('Key removed.'); });
+$('ai-test').addEventListener('click', async () => {
+  $('ai-message').textContent = 'Testing. This makes one tiny request to the provider.';
+  const r = await window.a11y.aiTest();
+  $('ai-message').textContent = r.ok ? `It worked: ${r.host || 'the provider'} answered. ${r.unverifiedNote}` : `It did not work. ${r.message}`;
+  announce($('ai-message').textContent);
+});
+function showConsent(c) {
+  $('consent-who').textContent = `Provider: ${c.provider}${c.host ? ' (' + c.host + ')' : ''}, model: ${c.model}. Up to ${c.maxCalls} requests will be made.`;
+  const fill = (id, items) => { const u = $(id); u.textContent = ''; for (const t of items) u.append(el('li', { text: t })); };
+  fill('consent-sends', c.sends); fill('consent-not', c.doesNotSend);
+  $('consent-cost').textContent = `Estimated cost: about ${c.estimatedCost} in your provider's money (from the prices you typed, so only an estimate). The check stops asking the AI when it reaches your limit of ${c.cap}. The AI's answers are opinions, and are always marked "please confirm".`;
+  show('consent');
+}
+$('consent-no').addEventListener('click', () => show('home'));
+$('consent-yes').addEventListener('click', async () => {
+  const r = await startWith(true);
+  if (!r.ok) { show('home'); showError(r.field, r.error || 'That did not work.'); return; }
+  began(r);
 });
 
 for (const r of document.querySelectorAll('input[name=size]')) r.addEventListener('change', updateEstimate);

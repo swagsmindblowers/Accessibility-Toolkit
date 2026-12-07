@@ -202,6 +202,17 @@ ${[...bad, ...sus.filter((p) => !p.hearing.flash.flagged)].length ? `<ul>${[...b
     }
   }
 
+  // ---- the optional AI check: what was sent, what it cost, and why it stopped ----
+  const ai = results.crawl && results.crawl.ai;
+  if (ai && ai.state && ai.state !== 'off') {
+    out.push(`<h2 id="ai">What the AI check did</h2>`);
+    if (ai.state === 'unavailable') out.push(`<p>You asked for the AI check, but it did not run. ${esc(ai.reason || ai.stoppedText || '')}</p>`);
+    else {
+      out.push(`<p>An AI model (${esc(ai.model)}, through ${esc(ai.provider)}) looked at a small sample of pictures and wording. Nothing else was sent: no cookies, nothing typed into a form, and email addresses and phone numbers were replaced first. It made ${ai.calls} request${ai.calls === 1 ? '' : 's'}${ai.cached ? `, and reused ${ai.cached} earlier answer${ai.cached === 1 ? '' : 's'}` : ''}. The cost is an estimate, about ${esc(String(ai.cost))} in the money units of your provider, against the limit of ${esc(String(ai.cap))} that you set.</p>
+<p>${ai.stoppedBecause ? `<strong>It stopped early:</strong> ${esc(ai.stoppedText || '')} ` : ''}Every AI finding is marked "Judged by an AI model" and is an opinion for a person to confirm. An AI can be wrong in both directions, so a page with no AI findings has not been shown to be fine.</p>`);
+    }
+  }
+
   out.push(`<h2 id="pages">Pages checked</h2><table><caption>Every page the tool checked</caption><thead><tr><th scope="col">Page</th><th scope="col">Problems</th><th scope="col">Reading level of main text</th></tr></thead><tbody>`);
   for (const p of pages) {
     const r = p.meta && p.meta.readability;

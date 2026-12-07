@@ -11,6 +11,7 @@ export const CANNOT_TELL = [
   'Anything inside embedded players such as YouTube and Vimeo. They are never downloaded or listened to, so their captions and sound need checking by a person.',
   'Whether a video needs audio description, and whether a description is good.',
   'Whether the fastest flashing was missed. The check looks at the page about 15 times a second, for a few seconds, and is an approximation of the rule, not a medical or broadcast test.',
+  'Whether anything the optional AI check said is right. AI findings are opinions from a model that can be wrong in both directions, and the absence of an AI finding is not a sign that something is fine.',
   'Whether the content is understandable to people with learning disabilities, dyslexia or limited English. The reading-level check is a rough number, not a plain-language review.',
   'Anything behind a login, or states that need specific input (error messages, modals, multi-step forms) unless a journey was scripted for them.',
   'Whether PDFs and other documents are accessible.',

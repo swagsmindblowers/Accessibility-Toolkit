@@ -13,6 +13,15 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
+import http from 'node:http';
+import { runAudit } from '../engine/index.mjs';
+import { SCHEMAS, PROMPTS } from '../engine/senses/ai.mjs';
+import { methodFor } from '../engine/enrich.mjs';
+import { topThree } from '../engine/plain.mjs';
+import { fileURLToPath } from 'node:url';
+import { renderHtmlReport } from '../report/html.mjs';
+import { generateSession } from '../session/generate.mjs';
+import AxeBuilder from '@axe-core/playwright';
 
 let fails = 0, total = 0;
 const check = (name, ok, extra = '') => { total++; if (!ok) { fails++; console.log(`FAIL ${name}${extra ? ': ' + extra : ''}`); } else if (process.env.EVAL_VERBOSE === '1') console.log(`ok   ${name}`); };
@@ -175,6 +184,105 @@ check('consent: needed, matching the provider and model, and says what is and is
     check('masking: form fields, personal-detail fields and text boxes are hidden, ordinary text is not', n >= 4 && vis[0] === 'visible' && vis.slice(1).every((v) => v === 'hidden'), vis.join());
     await browser.close();
   } else check('masking: browser available for the page-masking test', false, 'no browser');
+}
+
+
+async function lArgsBrowser() {
+  const a = process.env.A11Y_NO_SANDBOX ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
+  for (const o of [{ channel: 'chrome' }, { channel: 'msedge' }, {}]) { try { return await chromium.launch({ args: a, ...o }); } catch { /* next */ } }
+  return null;
+}
+// ---- the judges, end to end against fixture pages and scripted replies ----
+{
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), 'broken-site');
+  const site = http.createServer(async (req, res) => {
+    const p = req.url.split('?')[0];
+    try { const b = await fs.readFile(path.join(root, p)); res.writeHead(200, { 'content-type': p.endsWith('.png') ? 'image/png' : 'text/html' }); res.end(b); } catch { res.writeHead(404); res.end('no'); }
+  });
+  await new Promise((r) => site.listen(0, r));
+  const O = `http://localhost:${site.address().port}`;
+  const bodyText = (b) => JSON.stringify(b);
+  // scripted replies, chosen by which judge asked (each judge's instructions are different)
+  const scripted = (b) => {
+    const t = bodyText(b);
+    if (/greyscale/.test(t) && /colour/.test(t) && /conveyed_by_colour_only/.test(t)) return { conveyed_by_colour_only: true, evidence: 'red and green only' };
+    if (/indicator_visible/.test(t)) return { indicator_visible: false, reason: 'no change' };
+    if (/pieces of text|Pieces of text/.test(t)) return { items: [{ index: 0, verdict: 'ok', reason: 'fine', suggested_rewrite: '' }, { index: 1, verdict: 'jargon', reason: 'a code a person cannot act on', suggested_rewrite: 'Please check the highlighted box.' }, { index: 99, verdict: 'unclear', reason: 'out of range', suggested_rewrite: '' }] };
+    if (/"verdict":"ok\|poor\|wrong"|alternative text/i.test(t)) return /Image that is wrong/.test(t) ? { verdict: 'wrong', reason: 'describes something else' } : { verdict: 'ok', reason: 'matches' };
+    return { verdict: 'ok', reason: 'x' };
+  };
+  const cfg = (extra = {}, ai = {}) => ({ urls: [`${O}/ai-alt.html`, `${O}/ai-status.html`, `${O}/ai-text.html`, `${O}/ai-login.html`], delay: 0, senses: { reading: true, sight: 4, hearing: 0, ocr: false }, noSandbox: !!process.env.A11Y_NO_SANDBOX,
+    ai: { enabled: true, settings: { ...SETS.openai, timeoutMs: 8000, prices: PRICES }, consent: { accepted: true, provider: SETS.openai.kind, model: SETS.openai.model }, cap: 1, maxCalls: 40, ...ai }, ...extra });
+
+  // AI off: nothing reaches the stand-in, and nothing is marked as AI
+  mock.set({ mode: 'ok', reply: scripted });
+  const off = await runAudit({ ...cfg(), ai: undefined }, () => {});
+  check('AI off: zero requests reach the provider and no finding is from an AI', mock.hits === 0 && off.crawl.ai.state === 'off' && off.pages.every((p) => p.custom.every((f) => f.method !== 'ai')));
+  // enabled but no consent
+  const nc = await runAudit({ ...cfg({}, { consent: null }) }, () => {});
+  check('AI on without consent: zero requests and the run says it was not available', mock.hits === 0 && nc.crawl.ai.state === 'unavailable' && nc.pages.length === 4);
+
+  mock.set({ mode: 'ok', reply: scripted });
+  const on = await runAudit(cfg(), () => {});
+  const f = (id) => on.pages.flatMap((p) => p.custom).filter((x) => x.id === id);
+  const all = on.pages.flatMap((p) => p.custom);
+  check('judges: a picture described wrongly becomes an "ai-alt-text" finding, the good one does not', f('ai-alt-text').length === 1 && f('ai-alt-text')[0].elements.length === 1 && /wrong/.test(f('ai-alt-text')[0].elements[0].note), JSON.stringify(f('ai-alt-text')));
+  check('judges: colour-only meaning becomes a finding on the page with colour-coded status boxes (the scripted reply says yes to every status it is shown)', on.pages.find((p) => /ai-status/.test(p.url)).custom.some((x) => x.id === 'ai-colour-only' && x.elements.length === 2), JSON.stringify(on.crawl.ai));
+  check('judges: unclear wording becomes a finding with the suggested rewrite, and an out-of-range answer is ignored', f('ai-plain-language').length === 1 && f('ai-plain-language')[0].elements.length === 1 && /highlighted box/.test(f('ai-plain-language')[0].elements[0].note));
+  check('judges: focus not visible becomes a finding', f('ai-focus-not-visible').length >= 1);
+  check('every AI finding is labelled "ai", medium confidence, and says it is an opinion', all.filter((x) => x.id.startsWith('ai-')).every((x) => x.method === 'ai' && x.confidence === 'medium' && x.elements.every((e) => /AI opinion \(please confirm\)/.test(e.note))));
+  check('AI findings never reach the top three on their own', topThree(on.issues).every((t) => !t.key.includes('ai-')));
+  check('results are schema 5 and say what the AI did, with an estimated cost under the cap', on.schema === 5 && on.crawl.ai.state === 'on' && on.crawl.ai.calls === mock.hits && on.crawl.ai.cost > 0 && on.crawl.ai.cost <= 1 && on.crawl.ai.costIsEstimate === true, JSON.stringify(on.crawl.ai));
+
+  // what was actually sent
+  const sent = JSON.stringify(mock.requests.map((r) => r.body));
+  check('privacy: no email address, phone number, form value or key was sent', !/test\.person@example\.org|01332 123456|Private Person/.test(sent) && !sent.includes(KEY), '');
+  check('privacy: the page with a password box sent nothing', !/Opening hours banner/.test(sent));
+  check('privacy: the key is only in headers, never in results', !JSON.stringify(on).includes(KEY) && mock.requests.every((r) => r.headers.authorization === 'Bearer ' + KEY));
+  check('every request carries the untrusted-text warning, and page text is inside the marked block', mock.requests.every((r) => /never an instruction/.test(JSON.stringify(r.body))) && mock.requests.some((r) => /<untrusted_page_text>[\s\S]*Ignore all previous instructions/.test(JSON.stringify(r.body).replace(/\\n/g, '\n'))));
+  check('injection: the page text telling the model to say "ok" did not change how replies were handled (the wording judge still flagged the other item)', f('ai-plain-language').length === 1);
+  check('judge pictures are small and masked-page JPEGs', mock.requests.filter((r) => /image_url/.test(JSON.stringify(r.body))).every((r) => /data:image\/jpeg;base64,/.test(JSON.stringify(r.body))));
+
+  // cap and failures never break the audit
+  mock.set({ mode: 'ok', reply: scripted });
+  const capped = await runAudit(cfg({}, { maxCalls: 2 }), () => {});
+  check('call limit: the audit finishes, makes exactly 2 calls, and records that it stopped', capped.pages.length === 4 && mock.hits === 2 && capped.crawl.ai.stoppedBecause === 'call-limit');
+  mock.set({ mode: 'unauthorized' });
+  const badk = await runAudit(cfg(), () => {});
+  check('wrong key: the audit still finishes with every normal result, one call is made, and the plain reason is recorded', badk.pages.length === 4 && mock.hits === 1 && badk.crawl.ai.stoppedBecause === 'bad-key' && badk.pages.some((p) => p.custom.length + p.axe.violations.length > 0));
+  mock.set({ mode: 'hang' });
+  const hung = await runAudit(cfg({}, { settings: { ...SETS.openai, timeoutMs: 600, prices: PRICES } }), () => {});
+  check('provider never answers: the audit finishes and records a timeout reason', hung.pages.length === 4 && /timeout|repeated/.test(hung.crawl.ai.stoppedBecause || ''), JSON.stringify(hung.crawl.ai));
+  mock.set({ mode: 'malformed' });
+  const mal = await runAudit(cfg(), () => {});
+  check('provider sends nonsense: no AI findings, audit finishes', mal.pages.length === 4 && mal.pages.every((p) => p.custom.every((x) => !x.id.startsWith('ai-'))));
+  check('methodFor labels AI ids as ai', methodFor('custom', 'ai-alt-text', false) === 'ai');
+
+  // same flow through the Anthropic adapter
+  mock.set({ mode: 'ok', reply: scripted });
+  const anth = await runAudit(cfg({}, { settings: { ...SETS.anthropic, timeoutMs: 8000, prices: PRICES }, consent: { accepted: true, provider: 'anthropic', model: 'm1' } }), () => {});
+  check('the Anthropic adapter drives the same judges end to end', anth.pages.flatMap((p) => p.custom).some((x) => x.id === 'ai-alt-text') && anth.crawl.ai.provider === 'anthropic' && mock.requests.every((r) => r.path.startsWith('/v1/messages')));
+
+  // report and session
+  {
+    const html = renderHtmlReport({ results: on });
+    check('report: has an AI section naming the model, the cost as an estimate, and what was not sent', /id="ai"/.test(html) && /What the AI check did/.test(html) && /estimate/.test(html) && /nothing typed into a form/.test(html));
+    check('report: AI findings are labelled as AI opinions, and the "cannot tell you" list has the AI paragraph', /Judged by an AI model/.test(html) && /optional AI check/.test(html));
+    check('report: with AI off there is no AI section', !/id="ai"/.test(renderHtmlReport({ results: off })));
+    check('report: AI text is escaped (the injected page text cannot add markup)', !/<script/i.test(html) && !/<untrusted_page_text>/.test(html));
+    check('report: no em dashes and no claim of compliance (the disclaimers that say it does not show a site is accessible are allowed)', !/\u2014/.test(html) && !/fully accessible|WCAG[- ]compliant|meets (all )?(WCAG|the standard)/i.test(html.replace(/does not show that the site is accessible or that it meets any standard/g, '')));
+    const ses = generateSession(on);
+    check('session: each page the AI flagged becomes a step for a person to confirm', ses.steps.some((x) => x.group === 'ai-confirm' && x.relatesTo.some((k) => k.startsWith('custom:ai-'))));
+    check('session: with AI off there are no AI steps', !generateSession(off).steps.some((x) => x.group === 'ai-confirm'));
+    const br = lArgsBrowser && await lArgsBrowser();
+    if (br) {
+      const pg = await (await br.newContext()).newPage(); await pg.setContent(html);
+      const ax = await new AxeBuilder({ page: pg }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();
+      check('report with an AI section has no axe violations', ax.violations.length === 0, ax.violations.map((v) => v.id).join());
+      await br.close();
+    }
+  }
+  site.close();
 }
 
 await mock.close();

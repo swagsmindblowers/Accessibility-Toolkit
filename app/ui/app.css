@@ -20,14 +20,14 @@ label{font-weight:600}
 .radio label,.check label{font-weight:400}
 .radio,.check{margin:.4rem 0;display:flex;gap:.6rem;align-items:flex-start}
 input[type=radio],input[type=checkbox]{width:1.5rem;height:1.5rem;margin-top:.2rem;flex:none}
-input[type=text],textarea{display:block;width:100%;font:inherit;padding:.6rem;border:2px solid var(--ink);border-radius:4px;background:#fff;color:var(--ink)}
+input[type=text],input[type=password],textarea{display:block;width:100%;font:inherit;padding:.6rem;border:2px solid var(--ink);border-radius:4px;background:#fff;color:var(--ink)}
 textarea{min-height:5rem}
 [aria-invalid=true]{border-color:var(--bad);border-width:3px}
 fieldset{min-width:0;border:2px solid var(--line);border-radius:4px;padding:.5rem 1rem 1rem;margin:1.25rem 0}
 legend{font-weight:700;padding:0 .4rem}
 button{font:inherit;font-weight:600;min-height:2.75rem;padding:.5rem 1.1rem;border:2px solid var(--ink);border-radius:4px;background:#fff;color:var(--ink);cursor:pointer;margin:.25rem .5rem .25rem 0}
 button.primary{background:var(--ink);color:#fff}
-a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #005fcc;outline-offset:3px}
+a:focus-visible,button:focus-visible,input:focus-visible,input[type=password]:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #005fcc;outline-offset:3px}
 .note{background:var(--warn);border:2px solid var(--ink);padding:.75rem 1rem;margin:1rem 0}
 .plain-list{list-style:none;padding:0;margin:0}
 .card{border:2px solid var(--ink);padding:.75rem 1rem;margin:.75rem 0}

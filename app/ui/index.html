@@ -35,6 +35,11 @@
         <p class="check"><input type="checkbox" id="consent" aria-describedby="consent-error"><label for="consent">I own or run this website, or I have permission to test it.</label></p>
         <p id="consent-error" class="error" hidden></p>
       </div>
+      <div class="field">
+        <p class="check"><input type="checkbox" id="use-ai" aria-describedby="use-ai-hint ai-error"><label for="use-ai">Also ask an AI model to judge some pictures and wording (optional)</label></p>
+        <p id="use-ai-hint" class="hint">Off unless you tick it. If you do, small pictures and short pieces of text from your pages are sent to the AI provider you choose, and it costs money on your account with them. You will be shown exactly what is sent before anything leaves your computer. <button type="button" id="open-ai">AI settings</button></p>
+        <p id="ai-error" class="error" hidden></p>
+      </div>
       <p id="form-error" class="error" hidden></p>
       <button type="submit" class="primary">Start the check</button>
     </form>
@@ -49,6 +54,44 @@
     <h2>Your earlier checks</h2>
     <p id="runs-empty">You have not run a check yet.</p>
     <ul id="runs" class="plain-list"></ul>
+  </section>
+
+  <section id="screen-ai" aria-labelledby="h-ai" hidden>
+    <h1 id="h-ai" tabindex="-1">AI settings (optional)</h1>
+    <p>The check works fully without AI. If you want an AI model to give a second opinion on picture descriptions, colour-only meaning, hard-to-follow wording and keyboard focus, enter the details of an AI provider you have an account with. You pay them directly. Its opinions are always marked "please confirm".</p>
+    <p class="note" role="note">Not yet verified: this app has been tested against a stand-in, not against a real provider. Use "Test the connection" first, and treat what the AI says with care.</p>
+    <form id="ai-form" novalidate>
+      <div class="field"><label for="ai-kind">Provider type</label>
+        <select id="ai-kind"><option value="anthropic">Anthropic (Claude)</option><option value="openai-compatible">OpenAI or any OpenAI-style service (including local ones)</option><option value="custom">Other, with my own address and key header</option></select></div>
+      <div class="field"><label for="ai-url">Address of the service (leave empty for the provider's usual address)</label>
+        <input id="ai-url" type="text" inputmode="url" spellcheck="false" aria-describedby="ai-url-error"><p id="ai-url-error" class="error" hidden></p></div>
+      <div class="field"><label for="ai-model">Model name</label><p id="ai-model-hint" class="hint">Copy it from your provider's list of models.</p>
+        <input id="ai-model" type="text" spellcheck="false" aria-describedby="ai-model-hint ai-model-error"><p id="ai-model-error" class="error" hidden></p></div>
+      <div class="field"><label for="ai-key">Your key</label><p id="ai-key-hint" class="hint"></p>
+        <input id="ai-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="ai-key-hint"></div>
+      <div class="field"><label for="ai-in">Price per million words-worth of input (tokens), in your provider's money</label><input id="ai-in" type="text" inputmode="decimal"></div>
+      <div class="field"><label for="ai-out">Price per million tokens of output</label><input id="ai-out" type="text" inputmode="decimal"></div>
+      <div class="field"><label for="ai-cap">Most you are willing to spend on one check</label><p id="ai-cap-hint" class="hint">The check stops asking the AI when this estimate is reached. Prices are what you type, so this is only as good as those numbers.</p><input id="ai-cap" type="text" inputmode="decimal" aria-describedby="ai-cap-hint"></div>
+      <p id="ai-message" class="hint" role="status"></p>
+      <div class="actions">
+        <button type="submit" class="primary">Save</button>
+        <button type="button" id="ai-test">Test the connection</button>
+        <button type="button" id="ai-remove">Remove my saved key</button>
+        <button type="button" id="ai-back">Back</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="screen-consent" aria-labelledby="h-consent" hidden>
+    <h1 id="h-consent" tabindex="-1">Before anything is sent to an AI provider</h1>
+    <p id="consent-who"></p>
+    <h2>What would be sent</h2><ul id="consent-sends" class="plain-list"></ul>
+    <h2>What would not be sent</h2><ul id="consent-not" class="plain-list"></ul>
+    <p id="consent-cost"></p>
+    <div class="actions">
+      <button type="button" id="consent-yes" class="primary">I agree, start the check</button>
+      <button type="button" id="consent-no">No, go back</button>
+    </div>
   </section>
 
   <section id="screen-progress" aria-labelledby="h-progress" hidden>

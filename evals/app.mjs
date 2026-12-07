@@ -9,6 +9,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright-core';
+import { startMock } from './tools/mock-provider.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'broken-site');
@@ -43,7 +44,7 @@ const check = (name, ok, extra = '') => { total++; if (!ok) { fails++; console.l
 const packaged = process.env.A11Y_APP_BINARY;
 const app = await electron.launch({
   executablePath: packaged || electronPath, args: packaged ? ['--no-sandbox'] : [path.join(here, '..', 'app', 'main.mjs'), '--no-sandbox'], timeout: 60000,
-  env: { ...process.env, A11Y_APP_TEST: '1', A11Y_NO_SANDBOX: '1', A11Y_RUNS_DIR: runs, A11Y_TEST_PHOTO: photo },
+  env: { ...process.env, A11Y_APP_TEST: '1', A11Y_NO_SANDBOX: '1', A11Y_RUNS_DIR: runs, A11Y_TEST_PHOTO: photo, A11Y_TEST_SAFESTORAGE: '1' },
 });
 const win = await app.firstWindow();
 win.setDefaultTimeout(240000);
@@ -105,7 +106,7 @@ check('speech recognition works inside the app (worker, model and runtime are al
 
 // ---------- the page is locked down ----------
 check('the page has no access to Node', (await win.evaluate(() => [typeof require, typeof process, typeof module].join())) === 'undefined,undefined,undefined');
-check('the page can only ask for the named requests', (await win.evaluate(() => Object.keys(window.a11y).sort().join())) === 'attachPhoto,getSession,info,onEvent,openFolder,openLink,openReport,readingPage,readingPages,rebuildReport,runs,savePdf,setStep,startAudit,stopAudit,summary');
+check('the page can only ask for the named requests', (await win.evaluate(() => Object.keys(window.a11y).sort().join())) === 'aiGet,aiRemoveKey,aiSave,aiTest,attachPhoto,getSession,info,onEvent,openFolder,openLink,openReport,readingPage,readingPages,rebuildReport,runs,savePdf,setStep,startAudit,stopAudit,summary');
 check('a folder outside the results folder is refused', await win.evaluate(() => window.a11y.openFolder('/etc').then(() => false, () => true)));
 check('a non-web link is refused', (await win.evaluate(() => window.a11y.openLink('file:///etc/passwd'))).ok === false);
 
@@ -128,6 +129,73 @@ await win.click('button[type=submit]');
 check('without the permission tick: asked to confirm, focus on the box',
   (await win.locator('#consent-error').innerText()).includes('permission') && (await focusedId()) === 'consent');
 await axeCheck('home with errors showing');
+
+
+// ---------- optional AI: settings, test connection, consent (against a stand-in provider, never a real one) ----------
+{
+  const KEY = 'sk-app-SECRET-MARKER-777';
+  const mock = await startMock();
+  const reply = (b) => { const t = JSON.stringify(b); return /indicator_visible/.test(t) ? { indicator_visible: true, reason: 'x' } : /conveyed_by_colour_only/.test(t) ? { conveyed_by_colour_only: false, evidence: '' } : /Pieces of text/i.test(t) ? { items: [] } : /^\{"ok"/.test('') ? { ok: true } : /Reply with exactly/.test(t) ? { ok: true } : { verdict: 'ok', reason: 'x' }; };
+  mock.set({ mode: 'ok', reply });
+  check('AI is off by default: the tick box is unticked and nothing is sent', !(await win.isChecked('#use-ai')) && mock.hits === 0);
+  await win.click('#open-ai');
+  check('AI settings screen opens with its heading focused', (await visibleScreen()) === 'screen-ai' && (await focusedId()) === 'h-ai');
+  check('AI settings say plainly that it has not been tested against a real provider', /Not yet verified/.test(await win.locator('#screen-ai .note').innerText()));
+  await axeCheck('AI settings');
+  for (const z of [2, 4]) { await zoom(z); await noSideways(`AI settings at ${z * 100}%`); }
+  await zoom(1);
+  await win.selectOption('#ai-kind', 'openai-compatible');
+  await win.fill('#ai-url', 'not a url');
+  await win.fill('#ai-model', 'm1');
+  await win.click('#ai-form button[type=submit]');
+  check('a bad address is explained and focus goes to it', /http/.test(await win.locator('#ai-url-error').innerText()) && (await focusedId()) === 'ai-url');
+  await win.fill('#ai-url', mock.base);
+  await win.fill('#ai-model', '');
+  await win.click('#ai-form button[type=submit]');
+  check('a missing model name is explained and focus goes to it', /model/i.test(await win.locator('#ai-model-error').innerText()) && (await focusedId()) === 'ai-model');
+  await win.fill('#ai-model', 'm1'); await win.fill('#ai-key', KEY); await win.fill('#ai-in', '3'); await win.fill('#ai-out', '15'); await win.fill('#ai-cap', '1');
+  await win.click('#ai-form button[type=submit]');
+  check('saving works and the key field is cleared and never shown again', (await win.locator('#ai-message').innerText()).startsWith('Saved') && (await win.inputValue('#ai-key')) === '' && /saved on this computer/.test(await win.locator('#ai-key-hint').innerText()));
+  const dataDir = await app.evaluate(({ app: a }) => a.getPath('userData'));
+  const aiFiles = async (d) => { const out = []; const walk = async (x) => { for (const e of await fs.readdir(x, { withFileTypes: true }).catch(() => [])) { const f = path.join(x, e.name); if (e.isDirectory()) await walk(f); else out.push(f); } }; await walk(d); return out; };
+  const contains = async (files, text) => { for (const f of files) if ((await fs.readFile(f)).toString('latin1').includes(text)) return f; return null; };
+  check('the key is not stored in plain text anywhere in the app data folder', (await contains(await aiFiles(path.join(dataDir, 'ai')), KEY)) === null && (await aiFiles(path.join(dataDir, 'ai'))).some((f) => f.endsWith('ai-key.bin')));
+  await win.click('#ai-test');
+  await win.waitForFunction(() => /It worked|did not work/.test(document.getElementById('ai-message').textContent));
+  check('Test the connection makes one request and says what it does and does not show', /It worked/.test(await win.locator('#ai-message').innerText()) && /Only your own run/.test(await win.locator('#ai-message').innerText()) && mock.hits === 1);
+  mock.set({ mode: 'unauthorized' });
+  await win.click('#ai-test');
+  await win.waitForFunction(() => /did not work/.test(document.getElementById('ai-message').textContent));
+  check('a wrong key is explained in plain words on test', /did not accept the key/.test(await win.locator('#ai-message').innerText()));
+  mock.set({ mode: 'ok', reply });
+  await win.click('#ai-back');
+  check('back returns to the home screen', (await visibleScreen()) === 'screen-home');
+  // asking for AI: a consent screen first, and nothing is sent until the owner agrees
+  await win.fill('#address', ADDRESS); await win.check('#consent'); await win.check('#use-ai'); await win.check('#size-quick');
+  mock.set({ mode: 'ok', reply });
+  await win.click('button[type=submit]');
+  check('ticking AI shows a consent screen first, with what is and is not sent, and the cost as an estimate', (await visibleScreen()) === 'screen-consent' && (await focusedId()) === 'h-consent' && /cropped pictures/.test(await win.locator('#consent-sends').innerText()) && /anything typed into a form/.test(await win.locator('#consent-not').innerText()) && /estimat/i.test(await win.locator('#consent-cost').innerText()));
+  await axeCheck('consent');
+  await win.click('#consent-no');
+  await win.waitForTimeout(400);
+  check('saying no goes back and nothing is sent', (await visibleScreen()) === 'screen-home' && mock.hits === 0);
+  await win.click('button[type=submit]');
+  await win.click('#consent-yes');
+  await win.waitForFunction(() => !document.getElementById('screen-results').hidden, null, { timeout: 240000 });
+  const lastRun = (await fs.readdir(runs, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => path.join(runs, d.name)).sort().pop();
+  const saved = JSON.parse(await fs.readFile(path.join(lastRun, 'results.json'), 'utf8'));
+  check('after agreeing, the AI was used: the run records calls, an estimated cost and the consent', saved.crawl.ai.state === 'on' && saved.crawl.ai.calls > 0 && saved.crawl.ai.calls === mock.hits && saved.crawl.ai.cost >= 0, JSON.stringify(saved.crawl.ai));
+  check('the key is nowhere in the results folder or in what was sent', (await contains(await aiFiles(lastRun), KEY)) === null && mock.requests.every((r) => !JSON.stringify(r.body).includes(KEY)));
+  check('results show the AI section in the report', /What the AI check did/.test(await fs.readFile(path.join(lastRun, 'report.html'), 'utf8')));
+  await win.click('#again');
+  await win.uncheck('#use-ai');
+  await win.click('#open-ai');
+  await win.click('#ai-remove');
+  check('Remove my saved key removes it', (await contains(await aiFiles(path.join(dataDir, 'ai')), 'x')) === null || !(await aiFiles(path.join(dataDir, 'ai'))).some((f) => f.endsWith('ai-key.bin')));
+  await win.click('#ai-back');
+  await mock.close();
+  await win.fill('#address', ''); await win.uncheck('#consent');
+}
 
 // ---------- a whole check by keyboard only ----------
 await win.evaluate(() => { document.getElementById('address').value = ''; document.getElementById('h-home').focus(); });

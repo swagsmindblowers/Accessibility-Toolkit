@@ -1012,7 +1012,7 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
 }
 
 // results v2
-check('results declare schema 4', results.schema === 4);
+check('results declare schema 5 and record that AI was off', results.schema === 5 && results.crawl.ai.state === 'off');
 const allFindings = results.pages.flatMap((p) => [...p.custom, ...p.thirdParty, ...p.axe.violations]);
 check('every finding has method and confidence', allFindings.every((f) => f.method && f.confidence));
 check('every element has a fingerprint', allFindings.every((f) => (f.elements || []).every((e) => /^[0-9a-f]{12}$/.test(e.fingerprint))));

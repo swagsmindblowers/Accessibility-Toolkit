@@ -1,7 +1,7 @@
 // Results v2: say HOW each finding was made, how far to trust it, and where it shows up.
 import crypto from 'node:crypto';
 
-export const SCHEMA_VERSION = 4;   // 3 added per-page `reading` and `timing`; 4 adds per-page `hearing` (media inventory, speech, flashing)
+export const SCHEMA_VERSION = 5;   // 3 added per-page `reading` and `timing`; 4 adds per-page `hearing` (media inventory, speech, flashing); 5 adds `crawl.ai` and findings judged by an AI
 
 // method: rule (a fixed test with a clear pass/fail) | heuristic (a measurement that can be wrong)
 //         | ai (judged by an AI model; added in a later milestone) | needs-person (only a human can decide)
@@ -12,7 +12,10 @@ const HEURISTIC_IDS = new Set([
   'audio-autoplay', 'autoplay-motion', 'audio-no-transcript', 'captions-mismatch', 'captions-missing-parts', 'speech-without-captions', 'flashing-content', 'flash-check-unclear',
 ]);
 
+export const AI_IDS = new Set(['ai-alt-text', 'ai-colour-only', 'ai-plain-language', 'ai-focus-not-visible']);
+
 export function methodFor(source, id, advisory) {
+  if (AI_IDS.has(id)) return 'ai';
   if (advisory) return 'needs-person';
   if (source === 'axe') return 'rule';
   return HEURISTIC_IDS.has(id) ? 'heuristic' : 'rule';

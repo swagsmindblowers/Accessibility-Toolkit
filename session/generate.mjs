@@ -125,6 +125,16 @@ export function generateSession(results, { now = new Date() } = {}) {
         'The computer cannot tell whether a video needs this. Only a person can decide.'] });
   }
 
+  // 5d. things an AI model flagged. They are opinions, so each is a step for a person to confirm or dismiss.
+  const aiFlagged = results.pages.map((p) => ({ p, f: p.custom.filter((x) => x.id && x.id.startsWith('ai-')) })).filter((x) => x.f.length).slice(0, 4);
+  for (const { p, f } of aiFlagged) {
+    const what = f.map((x) => x.title.toLowerCase()).join('; ');
+    add({ group: 'ai-confirm', title: `Confirm what an AI flagged on ${name(p)}`, page: p.url, relatesTo: f.map((x) => 'custom:' + x.id),
+      instructions: ['An AI model gave an opinion on this page: ' + what + '. It can be wrong.',
+        'Open the page and look at each item in the report under "What the AI check did". Do you agree with it?',
+        'Say "it worked" if the page is fine, "it did not work" if you agree there is a problem, and add a note either way.'] });
+  }
+
   // 5c. flashing (only when the audit found, or could not rule out, flashing)
   const flashy = results.pages.filter((p) => p.hearing && p.hearing.flash && (p.hearing.flash.flagged || p.hearing.flash.suspect)).slice(0, 3);
   for (const p of flashy) {

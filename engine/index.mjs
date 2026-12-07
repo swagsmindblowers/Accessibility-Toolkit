@@ -23,6 +23,7 @@ import { runSenses } from './senses/index.mjs';
 import { createOcr } from './senses/ocr.mjs';
 import { playHook, refineCaptionFindings } from './senses/hearing.mjs';
 import { createAsr } from './senses/asr.mjs';
+import { createAiRunner } from './ai/run.mjs';
 import { captureFlash, flashFindings } from './senses/flashcapture.mjs';
 import { inPageArgs } from '../scanners/evidence.mjs';
 import {
@@ -88,6 +89,9 @@ export async function runAudit(config, onEvent = () => {}) {
     if ((config.senses?.sight ?? 0) > 0 && config.senses?.ocr !== false) {
       try { ocr = await createOcr({ coreDir: config._ocrCoreDir }); ocrToClose = ocr; ocrState = 'on'; } catch (e) { ocrState = 'unavailable'; onEvent({ type: 'log', message: `  picture text reading is not available (${e.message})` }); }
     }
+    // Optional AI judging. Off unless the owner switched it on AND agreed to what is sent; the runner enforces both.
+    const aiRunner = createAiRunner(config.ai, { fetch: config._aiFetch });
+    if (config.ai && config.ai.enabled && !aiRunner.enabled) onEvent({ type: 'log', message: '  AI checking is not available (no consent was given)' });
   const log = (m) => onEvent({ type: 'log', message: m });
   const dbg = (m) => { if (debug) onEvent({ type: 'debug', message: m }); };
 
@@ -312,7 +316,7 @@ export async function runAudit(config, onEvent = () => {}) {
       // The first N pages scanned get the heavy visual pass. Pages are picked section by section, so they span the site.
       const sight = sightGiven < (config.senses?.sight ?? 0);
       if (sight) sightGiven++;
-      const sensed = await runSenses(page, { config, site, sight, axeIncomplete: axe.incomplete, ocr, deepHearing, asr, gate });
+      const sensed = await runSenses(page, { config, site, sight, axeIncomplete: axe.incomplete, ocr, deepHearing, asr, gate, aiRunner });
       // listening can sharpen the cheap "no captions" finding (what is said, or nothing to caption)
       if (sensed.hearing && sensed.hearing.analysed) refineCaptionFindings(custom.findings, sensed.hearing.analysed);
       if (flash) {
@@ -337,7 +341,7 @@ export async function runAudit(config, onEvent = () => {}) {
         axe: { violations, needsReview, needsReviewThirdParty, passes: axe.passes.length },
         custom: custom.findings, thirdParty,
         meta: { ...custom.meta, cms: cmsFromSignals(await page.evaluate(collectCmsSignals)), ...(sensed.contrast ? { contrast: sensed.contrast } : {}), ...(sensed.ocr ? { ocr: sensed.ocr } : {}) },
-        reading: sensed.reading, hearing: sensed.hearing, timing: sensed.timing, _renders: sensed.renders, _drafts: sensed.drafts,
+        reading: sensed.reading, hearing: sensed.hearing, ai: sensed.ai || null, timing: sensed.timing, _renders: sensed.renders, _drafts: sensed.drafts,
       });
       onEvent({ type: 'page-done', index: pages.length, url: landed });
     } catch (e) {
@@ -391,6 +395,8 @@ export async function runAudit(config, onEvent = () => {}) {
     failures,
     // how long the audit took, so estimates can come from measurements
     elapsedSeconds: Math.round((Date.now() - t0) / 1000), secondsPerPage: pages.length ? +(((Date.now() - t0) / 1000) / pages.length).toFixed(1) : null,
+    // what the optional AI check did: nothing is recorded about page content, only counts, cost and why it stopped
+    ai: aiRunner.summary(),
     // which senses ran: reading always; sight on this many pages; picture text reading on, off, or unavailable on this machine
     senses: { reading: config.senses?.reading !== false, sight: config.senses?.sight ?? 0, ocr: ocrState, picturesRead: ocr ? 40 - ocr.budget.left : 0,
       hearing: config.senses?.hearing ?? 0, asr: asrState, asrModel: asr ? asr.model : null, mediaListenedTo: asr ? mediaLimit - asr.budget.left : 0 },

@@ -15,3 +15,6 @@ export const MASK_PAGE_SRC = `(() => {
   return document.querySelectorAll('[data-a11y-masked]').length;
 })()`;
 export const pageHasForm = (html) => /<form[\s>]/i.test(html);
+export const UNMASK_PAGE_SRC = `(() => { document.querySelectorAll('[data-a11y-masked]').forEach((el) => { el.style.removeProperty('visibility'); el.removeAttribute('data-a11y-masked'); }); })()`;
+export const untrusted = (s) => '<untrusted_page_text>\n' + String(s).replace(/<\/?untrusted_page_text>/gi, '') + '\n</untrusted_page_text>';
+export const clean = (s, n = 200) => String(s ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);

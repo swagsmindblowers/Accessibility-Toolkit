@@ -2,10 +2,11 @@
 // Each sense is timed, so the app's time estimates come from measurements and not guesses.
 import { captureReading, readingChecks } from './reading.mjs';
 import { mediaInventory, analyseMedia } from './hearing.mjs';
+import { aiJudges } from './ai.mjs';
 import { renderModes, cheapSightChecks, targetSizeCheck, contrastOverImages, contrastTargetsFrom, ocrImages } from './sight.mjs';
 
 // config.senses = { reading: true, sight: N }  (sight is how many pages get the heavier visual pass; added next)
-export async function runSenses(page, { config = {}, site, sight = false, axeIncomplete = [], ocr = null, deepHearing = false, asr = null, gate } = {}) {
+export async function runSenses(page, { config = {}, site, sight = false, axeIncomplete = [], ocr = null, deepHearing = false, asr = null, gate, aiRunner = null } = {}) {
   const senses = config.senses || {};
   const out = { reading: null, renders: null, findings: [], thirdParty: [], timing: {}, contrast: null, ocr: null, hearing: null, drafts: [] };
   if (senses.reading !== false) {
@@ -55,6 +56,12 @@ export async function runSenses(page, { config = {}, site, sight = false, axeInc
   // (zoom, colour filters) can affect another check.
   if (sight) {
     const t = Date.now();
+    // AI judges first: they need the page exactly as the owner sees it, and send only small masked pictures
+    if (aiRunner && aiRunner.enabled) {
+      const t = Date.now();
+      try { const a = await aiJudges(page, { site, runner: aiRunner, limits: config.ai && config.ai.limits }); out.findings.push(...a.findings); out.thirdParty.push(...a.thirdParty); out.ai = a.meta; } catch { /* the audit carries on without it */ }
+      out.timing.ai = Date.now() - t;
+    }
     // measurements first (they hide text and resize the window, and put everything back), then the pictures
     try {
       const targets = contrastTargetsFrom(axeIncomplete);

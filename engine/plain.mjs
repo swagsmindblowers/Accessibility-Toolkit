@@ -132,6 +132,18 @@ export const PLAIN = {
     'Put the text on a solid panel, darken or lighten the picture behind it, or move the text to a plainer part of the picture. Many page builders have an "overlay" setting that darkens a picture behind text.',
     { boost: 1.1, cms: { wordpress: 'In the block editor, a Cover block has an overlay colour and an opacity slider. Increase them until the text is easy to read.',
       wix: 'Select the strip or picture, look for the overlay or tint setting, and darken it.', squarespace: 'Edit the section background and add or strengthen the colour overlay.' } }),
+  'custom:ai-alt-text': E('Picture descriptions an AI thinks do not match',
+    'An AI model looked at some pictures and their descriptions and thought a few were vague or described something else. It can be wrong, so look at each one.',
+    'Open each listed picture, compare it with its description, and rewrite the description if it is not right.', { boost: 0.5 }),
+  'custom:ai-colour-only': E('Meaning an AI thinks depends on colour alone',
+    'An AI model compared a normal and a greyscale view and thought some messages lose their meaning without colour. It can be wrong, so check them yourself.',
+    'Add words or an icon to anything that uses only colour, for example "Error:" before an error message.', { boost: 0.5 }),
+  'custom:ai-plain-language': E('Wording an AI thinks is hard to follow',
+    'An AI model read short pieces of your text and marked some as unclear, jargon or vague, with a suggested rewrite. Treat the rewrites as drafts.',
+    'Read each marked piece aloud to someone who does not work with you, and simplify it if they stumble.', { boost: 0.4 }),
+  'custom:ai-focus-not-visible': E('Keyboard focus an AI could not see',
+    'An AI model compared before and after pictures of some links and buttons and could not see a clear mark when they receive keyboard focus. It can be wrong.',
+    'Press the Tab key on the page and watch whether you can always see where you are. If not, ask your developer to restore a clear focus outline.', { boost: 0.6 }),
   'custom:poor-alt-text': E('Picture descriptions that do not describe',
     'Some pictures have a description that is a file name, a single word like "image", very long, or the same as the link next to it. A screen reader will read it out, but it tells the listener nothing useful.',
     'Replace each with a short description of what the picture shows or what it is for, for example "Volunteers serving lunch at the 2024 open day". Leave it empty only for pictures that are pure decoration.',
@@ -197,7 +209,7 @@ const TRUST = { rule: 1, heuristic: 0.7, ai: 0.7, 'needs-person': 0 };
 // number of elements, so one shared cause (886 focus hits) does not drown out everything else.
 export function topThree(issues, n = 3) {
   return issues
-    .filter((i) => !i.advisory && (WEIGHT[i.severity] ?? 0) > 0)
+    .filter((i) => !i.advisory && i.method !== 'ai' && (WEIGHT[i.severity] ?? 0) > 0)
     .map((i) => {
       const p = plainFor(i.key, i.title);
       const share = i.pageShare ?? 0;

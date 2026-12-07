@@ -22,4 +22,8 @@ contextBridge.exposeInMainWorld('a11y', {
   attachPhoto: call('session:photo'),
   rebuildReport: call('report:rebuild'),
   openLink: call('link:open'),
+  aiGet: call('ai:get'),
+  aiSave: call('ai:save'),
+  aiRemoveKey: call('ai:removeKey'),
+  aiTest: call('ai:test'),
 });
