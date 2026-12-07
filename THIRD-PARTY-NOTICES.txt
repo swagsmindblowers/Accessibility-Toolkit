@@ -14,6 +14,9 @@ Checking pages
   axe-core, by Deque Systems .................................. Mozilla Public License 2.0
   Playwright, by Microsoft .................................... Apache License 2.0
 
+Optional AI checking (only used if the owner turns it on and supplies their own key)
+  @anthropic-ai/sdk, by Anthropic ............................. MIT licence
+
 Application
   Electron .................................................... MIT licence
   Chromium (inside Electron) .................................. BSD-style and other licences, see LICENSES.chromium.html

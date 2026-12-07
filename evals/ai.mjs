@@ -14,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 import http from 'node:http';
+import { spawn } from 'node:child_process';
 import { runAudit } from '../engine/index.mjs';
 import { SCHEMAS, PROMPTS } from '../engine/senses/ai.mjs';
 import { methodFor } from '../engine/enrich.mjs';
@@ -262,6 +263,23 @@ async function lArgsBrowser() {
   mock.set({ mode: 'ok', reply: scripted });
   const anth = await runAudit(cfg({}, { settings: { ...SETS.anthropic, timeoutMs: 8000, prices: PRICES }, consent: { accepted: true, provider: 'anthropic', model: 'm1' } }), () => {});
   check('the Anthropic adapter drives the same judges end to end', anth.pages.flatMap((p) => p.custom).some((x) => x.id === 'ai-alt-text') && anth.crawl.ai.provider === 'anthropic' && mock.requests.every((r) => r.path.startsWith('/v1/messages')));
+
+
+  // command line: needs the key in the environment, shows what would be sent without consent, and sends nothing then
+  {
+    // asynchronous on purpose: the fixture site and the stand-in provider live in this process and must keep answering
+    const cliRun = (extra, env = {}) => new Promise((resolve) => { const c = spawn(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scanners', 'audit.mjs'), `${O}/ai-alt.html`, '--max-pages', '1', '--delay', '0', '--sight', '1', '--ai', 'openai-compatible', '--ai-model', 'm1', '--ai-url', mock.openaiBase, ...extra, '--out', outCli], { env: { ...process.env, ...env } }); let so = '', se = ''; c.stdout.on('data', (d) => { so += d; }); c.stderr.on('data', (d) => { se += d; }); c.on('exit', (code) => resolve({ status: code, stdout: so, stderr: se })); });
+    const outCli = await fs.mkdtemp(path.join(os.tmpdir(), 'a11y-cli-'));
+    mock.set({ mode: 'ok', reply: scripted });
+    let r = await cliRun([], { A11Y_AI_KEY: KEY });
+    check('CLI: without --ai-consent it prints what would be sent, exits with an error and sends nothing', r.status === 1 && /would send/.test(r.stderr) && /--ai-consent/.test(r.stderr) && mock.hits === 0, r.stderr.slice(0, 200));
+    r = await cliRun(['--ai-consent'], {});
+    check('CLI: no key in the environment is refused and says where to put it', r.status === 1 && /A11Y_AI_KEY/.test(r.stderr) && mock.hits === 0);
+    r = await cliRun(['--ai-consent'], { A11Y_AI_KEY: KEY });
+    const res = JSON.parse(await fs.readFile(path.join(outCli, 'results.json'), 'utf8').catch(() => '{}'));
+    const rep = await fs.readFile(path.join(outCli, 'report.md'), 'utf8').catch(() => '');
+    check('CLI: with consent and a key in the environment the AI runs, and the key is in no output file or log', r.status === 0 && mock.hits > 0 && res.crawl && res.crawl.ai.state === 'on' && !JSON.stringify(res).includes(KEY) && !rep.includes(KEY) && !r.stderr.includes(KEY) && !r.stdout.includes(KEY), r.stderr.slice(-200));
+  }
 
   // report and session
   {

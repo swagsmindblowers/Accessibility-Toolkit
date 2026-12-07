@@ -172,6 +172,7 @@ await axeCheck('home with errors showing');
   check('back returns to the home screen', (await visibleScreen()) === 'screen-home');
   // asking for AI: a consent screen first, and nothing is sent until the owner agrees
   await win.fill('#address', ADDRESS); await win.check('#consent'); await win.check('#use-ai'); await win.check('#size-quick');
+  await fs.rm(path.join(dataDir, 'ai', 'cache'), { recursive: true, force: true });
   mock.set({ mode: 'ok', reply });
   await win.click('button[type=submit]');
   check('ticking AI shows a consent screen first, with what is and is not sent, and the cost as an estimate', (await visibleScreen()) === 'screen-consent' && (await focusedId()) === 'h-consent' && /cropped pictures/.test(await win.locator('#consent-sends').innerText()) && /anything typed into a form/.test(await win.locator('#consent-not').innerText()) && /estimat/i.test(await win.locator('#consent-cost').innerText()));
@@ -194,7 +195,7 @@ await axeCheck('home with errors showing');
   check('Remove my saved key removes it', (await contains(await aiFiles(path.join(dataDir, 'ai')), 'x')) === null || !(await aiFiles(path.join(dataDir, 'ai'))).some((f) => f.endsWith('ai-key.bin')));
   await win.click('#ai-back');
   await mock.close();
-  await win.fill('#address', ''); await win.uncheck('#consent');
+  await win.fill('#address', ''); await win.uncheck('#consent'); await win.check('#size-standard');
 }
 
 // ---------- a whole check by keyboard only ----------
@@ -211,6 +212,10 @@ check('the time estimate follows the choice', (await win.locator('#estimate').in
 await win.keyboard.press('Tab');
 check('next Tab stop is the permission box', (await focusedId()) === 'consent');
 await win.keyboard.press('Space');
+await win.keyboard.press('Tab');
+check('next Tab stop is the optional AI tick box, which is unticked', (await focusedId()) === 'use-ai' && !(await win.isChecked('#use-ai')));
+await win.keyboard.press('Tab');
+check('then the AI settings button', (await focusedId()) === 'open-ai');
 await win.keyboard.press('Tab');
 check('next Tab stop is the Start button', (await win.evaluate(() => document.activeElement.textContent)) === 'Start the check');
 await win.keyboard.press('Enter');
@@ -230,7 +235,7 @@ await zoom(1);
 
 // ---------- what was saved ----------
 const dirs = await fs.readdir(runs);
-const runDir = path.join(runs, dirs.find((d) => d.startsWith('localhost')));
+const runDir = path.join(runs, dirs.filter((d) => d.startsWith('localhost')).sort().pop());
 const saved = JSON.parse(await fs.readFile(path.join(runDir, 'results.json'), 'utf8'));
 check('results.json records that the owner confirmed permission', saved.consent && saved.consent.ownerConfirmed === true && !!saved.consent.at);
 check('the app listened for and watched flashing on 2 pages for a Quick check, with the speech checker on', saved.crawl.senses.hearing === 2 && saved.crawl.senses.asr === 'on' && saved.pages.filter((p) => p.hearing && p.hearing.flash).length === 2, JSON.stringify(saved.crawl.senses));
@@ -366,7 +371,7 @@ check('back goes to the results', (await visibleScreen()) === 'screen-results');
 await win.click('#again');
 await win.waitForFunction(() => !document.getElementById('screen-home').hidden);   // the app loads the list, then shows the screen
 const listed = await win.locator('#runs li').count();
-check('earlier checks are listed on the home screen', listed === 1, `${listed} listed`);
+check('earlier checks are listed on the home screen (the AI run and the keyboard run)', listed === 2, `${listed} listed`);
 await win.waitForTimeout(1100);                       // folder names have a one-minute clock: make sure the names differ
 await win.fill('#address', ADDRESS);
 await win.check('#size-quick');

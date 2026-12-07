@@ -60,6 +60,17 @@ What to know before you rely on any of this:
 - The flashing check looks at the page about 15 times a second for a few seconds. It can miss the very fastest flashing, so a page it does not flag is not proven safe. Where it is unsure it asks you to look yourself. Please do not look if you are sensitive to flashing. Ask someone else.
 - Only some pages are listened to and watched: a few in a Quick check, more in a Thorough one. Listening adds a few minutes.
 
+## Optional: ask an AI model for a second opinion
+The check works fully without this, and it is off unless you switch it on. If you have an account with an AI provider, you can ask a model to look at a small sample of your pictures and wording. It gives opinions on four things: whether a picture's description matches the picture, whether a message depends on colour alone, whether some wording is hard to follow (with a suggested rewrite), and whether keyboard focus can be seen.
+
+- Choose **AI settings** on the first screen. Pick the kind of provider (Anthropic, an OpenAI-style service including one running on your own computer, or another), type the model name, paste your key and, if you like, the prices and the most you want to spend. You pay your provider directly.
+- Your key is protected by Windows and is never written to your results, the report or any log. If your computer cannot protect it, the app will not save it and will offer to hold it until you close the app.
+- Tick **Also ask an AI model** when you start a check. Before anything leaves your computer, you are shown exactly what would be sent and an estimated cost, and you must agree.
+- What is sent: small cropped pictures (with form boxes blanked), the descriptions of those pictures, and short pieces of visible text with email addresses and phone numbers replaced. Not sent: cookies, anything typed into a form, whole pages, pages with a password box, or your earlier results.
+- The check stops asking the AI when it reaches the limit you set. The cost shown is an estimate from the prices you typed in.
+- Everything the AI says is marked "Judged by an AI model" and is an opinion for a person to confirm. It never changes the "things that matter most" list. A model can be wrong in both directions, so no AI findings does not mean no problems.
+- **Not yet verified:** the app has been tested against a stand-in for an AI provider, not a real one. Use **Test the connection** first, and judge the opinions for yourself until the tool has been scored on real runs.
+
 ## Check it with a real person
 A computer cannot tell whether a page makes sense when read aloud, whether captions are right, or whether a form is easy to complete. Select **Check it with a real person** for a list of steps tailored to your website. Windows has a built-in screen reader called Narrator, and NVDA is free, so you can try this yourself. Your answers are saved as you go, and you can add them to the report. The report only claims something was checked by a person when you have done it.
 
@@ -67,7 +78,7 @@ The most valuable step is the last one: ask people who use assistive technology 
 
 ## What this cannot tell you
 - It cannot tell you that your website is accessible or meets the law. Nothing automatic can.
-- It cannot judge whether pictures are described well, whether captions are accurate, or whether your writing is easy to understand. It can spot descriptions that are plainly useless, such as a file name.
+- Unless you use the optional AI check, it cannot judge whether pictures are described well, and even then the AI's view is only an opinion. It cannot tell you whether captions are accurate, or whether your writing is easy to understand. It can spot descriptions that are plainly useless, such as a file name.
 - What the app reads aloud and shows is an approximation. Real screen readers such as Narrator, NVDA, JAWS and VoiceOver word things differently, and the colour blindness pictures are simulations.
 - Reading words inside pictures works for English text only, and can miss stylised or very small lettering.
 - It does not look inside PDFs, behind logins, or at pages it could not reach.
@@ -75,7 +86,7 @@ The most valuable step is the last one: ask people who use assistive technology 
 - It only checks the pages it visited. A quick check covers a small sample.
 
 ## Your privacy
-Everything happens on your computer. The app contacts only the website you type in, and anything those pages load themselves, exactly as a normal browser would. Recordings are downloaded from your own pages to be listened to, and the speech recogniser is built into the app and never fetches anything from the internet. Nothing is sent to us or to anyone else. Your results stay in your Documents folder until you delete them.
+Everything happens on your computer unless you switch on the optional AI check (see above). Otherwise the app contacts only the website you type in, and anything those pages load themselves, exactly as a normal browser would. Recordings are downloaded from your own pages to be listened to, and the speech recogniser is built into the app and never fetches anything from the internet. Nothing is sent to us or to anyone else. Your results stay in your Documents folder until you delete them.
 
 ## If something goes wrong
 - **"We could not find a web browser"**: install Google Chrome, then try again.
