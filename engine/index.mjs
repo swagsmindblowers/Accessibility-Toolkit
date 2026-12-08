@@ -24,6 +24,7 @@ import { createOcr } from './senses/ocr.mjs';
 import { playHook, refineCaptionFindings } from './senses/hearing.mjs';
 import { createAsr } from './senses/asr.mjs';
 import { createAiRunner } from './ai/run.mjs';
+import { annotatePage } from './senses/annotate.mjs';
 import { readFileSync } from 'node:fs';
 
 export const TOOL_VERSION = (() => { try { return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version; } catch { return 'unknown'; } })();
@@ -337,6 +338,8 @@ export async function runAudit(config, onEvent = () => {}) {
       for (const f of sensed.findings) custom.findings.push(f);
       for (const f of sensed.thirdParty) thirdParty.push(f);
       for (const f of custom.thirdParty) thirdParty.push({ source: 'custom', ...f });
+      // pictures that show where the problems are (sampled pages only; a failure just means no picture)
+      const annotated = sight && config.senses?.annotate !== false ? await Promise.race([annotatePage(page, [...violations, ...custom.findings, ...sensed.findings]), sleep(20000).then(() => null)]).catch(() => null) : null;
       const v = variants.get(entry.key);
       pages.push({
         _seq: entry.seq, _shot: shot, url: landed, requestedUrl: landed === url ? undefined : url, title: await page.title(),
@@ -344,7 +347,7 @@ export async function runAudit(config, onEvent = () => {}) {
         axe: { violations, needsReview, needsReviewThirdParty, passes: axe.passes.length },
         custom: custom.findings, thirdParty,
         meta: { ...custom.meta, cms: cmsFromSignals(await page.evaluate(collectCmsSignals)), ...(sensed.contrast ? { contrast: sensed.contrast } : {}), ...(sensed.ocr ? { ocr: sensed.ocr } : {}) },
-        reading: sensed.reading, hearing: sensed.hearing, ai: sensed.ai || null, timing: sensed.timing, _renders: sensed.renders, _drafts: sensed.drafts,
+        reading: sensed.reading, hearing: sensed.hearing, ai: sensed.ai || null, timing: sensed.timing, _renders: sensed.renders, _drafts: sensed.drafts, _annotated: annotated,
       });
       onEvent({ type: 'page-done', index: pages.length, url: landed });
     } catch (e) {

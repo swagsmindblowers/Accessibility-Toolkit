@@ -73,7 +73,7 @@ ${esc(METHOD_WORDS[i.method] || '')}</p></div>`;
 }
 
 // opts: { results, comparison?, session?, shots? (Map page url -> data URI), renders? (Map page url -> [{mode,label,describe,uri}]), maxShots = 40 }
-export function renderHtmlReport({ results, comparison = null, session = null, shots = new Map(), renders = new Map(), maxShots = 40 }) {
+export function renderHtmlReport({ results, comparison = null, session = null, shots = new Map(), renders = new Map(), annotated = new Map(), maxShots = 40 }) {
   const { issues, thirdPartyIssues, pages, crawl } = results;
   const site = (() => { try { return new URL(results.target).hostname; } catch { return results.target; } })();
   const cms = results.cms;
@@ -169,6 +169,27 @@ ${r.headings && r.headings.length ? `<p><strong>Headings, as an outline:</strong
       }
       const sampled = pages.filter((p) => p.sight).length;
       if (sampled > renders.size) out.push(`<p>Pictures are shown here for ${renders.size} of the ${sampled} pages that were photographed, to keep this file small. The rest are in the screenshots folder next to this report.</p>`);
+    }
+  }
+
+  // ---- where the problems are on the page (numbered boxes) and the order Tab visits controls ----
+  const annPages = pages.filter((p) => p.sight && p.sight.annotated && (p.sight.annotated.items.length || p.sight.annotated.tab));
+  if (annPages.length) {
+    out.push(`<h2 id="where">Where the problems are on the page</h2>
+<p>For the pages that were looked at more closely, the pictures show numbered boxes around some of the most serious problems, and the lists say what each number is. Only some problems are shown (up to 12 per page), and only the top part of the page is drawn. The full list of problems is further down.</p>`);
+    if (annPages.length > annotated.size) out.push(`<p>Pictures are shown here for ${annotated.size} of the ${annPages.length} pages, to keep this file small. The rest are in the screenshots folder next to this report, and every page has its numbered list.</p>`);
+    for (const pg of annPages) {
+      const a = pg.sight.annotated; const u = annotated.get(pg.url) || {};
+      const title = pg.title || pg.url;
+      out.push(`<h3>${esc(title)}</h3>`);
+      if (a.items.length) {
+        if (u.picture) out.push(`<figure><img src="${u.picture}" alt="The top of the page titled ${esc(title)}, with ${a.items.filter((x) => x.inPicture).length} numbered boxes drawn around problems. The list below says what each number is."></figure>`);
+        out.push(`<ol class="where">${a.items.map((x) => `<li value="${esc(x.n)}"><strong>${esc(plainFor(x.key, x.title).title)}</strong>. <code>${esc(x.selector)}</code>${!x.found ? ' (could not be found again when the picture was taken)' : !x.inPicture ? ' (lower down the page than the picture shows)' : ''}</li>`).join('')}</ol>`);
+      }
+      if (a.tab) {
+        if (u.tab) out.push(`<figure><figcaption><strong>The order the Tab key visits controls</strong></figcaption><img src="${u.tab}" alt="The top of the page titled ${esc(title)}, with numbered dots joined by a line showing the order the Tab key visits the first ${esc(a.tab.count)} controls. The list below names them."></figure>`);
+        out.push(`<details><summary>The first ${esc(a.tab.count)} controls, in Tab order</summary><ol>${a.tab.names.map((n) => `<li>${esc(n || '(no name)')}</li>`).join('')}</ol><p>This order is worked out from the page code (including any tabindex numbers), so it may differ slightly from what a real browser does. Check it by pressing Tab yourself.</p></details>`);
+      }
     }
   }
 

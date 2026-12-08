@@ -8,6 +8,14 @@ import { ticketText, issuesToCsv } from '../report/handoff.mjs';
 import { renderHtmlReport } from '../report/html.mjs';
 import { buildHistory, summaryFor } from '../app/runs.mjs';
 import { topThree } from '../engine/plain.mjs';
+import { chooseTargets, annotatePage } from '../engine/senses/annotate.mjs';
+import { writeResults } from '../engine/output.mjs';
+import AxeBuilder from '@axe-core/playwright';
+import { chromium } from 'playwright-core';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 let fails = 0, total = 0;
 const check = (name, ok, extra = '') => { total++; if (!ok) { fails++; console.log(`FAIL ${name}${extra ? ': ' + extra : ''}`); } else if (process.env.EVAL_VERBOSE === '1') console.log(`ok   ${name}`); };
@@ -83,6 +91,62 @@ const check = (name, ok, extra = '') => { total++; if (!ok) { fails++; console.l
   check('report: shows the table of past checks with page counts, and says counts are not a score', /id="trend"/.test(rep) && /Your last 3 checks/.test(rep) && /not a score/.test(rep) && /<th scope="row">2026-12-01<\/th><td>50<\/td><td>14<\/td>/.test(rep));
   check('report: no trend section for a first check', !/id="trend"/.test(renderHtmlReport({ results: { target: 'https://a.org/', started: 'now', pages: [], issues: [], thirdPartyIssues: [], crawl: { failures: [] }, history: h1 } })));
   check('app summary carries the history', summaryFor({ target: 'https://a.org/', pages: [], issues: [], thirdPartyIssues: [], history: h3, crawl: {} }, topThree).history.length === 3);
+}
+
+// A. annotated pictures: numbered boxes on the problems, and the Tab order
+{
+  const f = (id, sev, sels, extra = {}) => ({ id, title: id, severity: sev, source: 'custom', elements: sels.map((s) => ({ selector: s, html: '<x>' })), ...extra });
+  const t = chooseTargets([f('low', 'Low', ['.l1']), f('crit', 'Critical', ['.c1', '.c2', '.c3']), f('adv', 'Medium', ['.a1'], { advisory: true }), f('dup', 'High', ['.c1', '.d1'])]);
+  check('annotate: most serious first, at most two per finding, no advisories, no repeated element', t.map((x) => x.selector).join() === '.c1,.c2,.d1,.l1' && t[0].id === 'crit' && t.map((x) => x.n).join() === '1,2,3,4', JSON.stringify(t.map((x) => x.selector)));
+  check('annotate: never more than 12 boxes', chooseTargets(Array.from({ length: 30 }, (_, i) => f('f' + i, 'High', ['.e' + i]))).length === 12);
+
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), 'broken-site');
+  const site = http.createServer(async (req, res) => { const p = req.url.split('?')[0]; try { const b = await fs.readFile(path.join(root, p)); res.writeHead(200, { 'content-type': p.endsWith('.png') ? 'image/png' : 'text/html' }); res.end(b); } catch { res.writeHead(404); res.end('no'); } });
+  await new Promise((r) => site.listen(0, r));
+  const O = `http://localhost:${site.address().port}`;
+  const run = (n, senses) => runAudit({ urls: [`${O}/annotate.html`], delay: 0, senses, noSandbox: !!process.env.A11Y_NO_SANDBOX }, () => {});
+  const none = await run(0, { reading: false, sight: 0 });
+  check('annotate: pages that did not get the closer look have no picture', none.pages[0]._annotated === null || none.pages[0]._annotated === undefined);
+  const res = await run(1, { reading: false, sight: 1, ocr: false });
+  const a = res.pages[0]._annotated;
+  check('annotate: a sampled page gets a JPEG with boxes and a Tab-order JPEG', !!a && a.picture && a.picture[0] === 0xff && a.picture[1] === 0xd8 && a.tab && a.tab.bytes[0] === 0xff && a.tab.count >= 3, a ? `${a.items.length} items` : 'none');
+  const img = a.items.find((x) => /noalt/.test(x.selector));
+  check('annotate: the picture with no description is boxed, found, and inside the picture', !!img && img.found && img.inPicture && img.n >= 1, JSON.stringify(a.items));
+  check('annotate: the Tab list names the controls in order (link, button, box)', a.tab.names.join('|').includes('First link') && a.tab.names.join('|').indexOf('First link') < a.tab.names.join('|').indexOf('Second control') && a.tab.names.join('|').indexOf('Second control') < a.tab.names.join('|').indexOf('Third control'), a.tab.names.join('|'));
+
+  // the badge really is drawn where the element is: sample pixels in the picture
+  const bl = await (async () => { for (const o of [{ channel: 'chrome' }, { channel: 'msedge' }, {}]) { try { return await chromium.launch({ args: process.env.A11Y_NO_SANDBOX ? ['--no-sandbox', '--disable-dev-shm-usage'] : [], ...o }); } catch { /* next */ } } return null; })();
+  const pg = await (await bl.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+  await pg.goto(`${O}/annotate.html`);
+  const rect = await pg.evaluate(() => { const r = document.getElementById('noalt').getBoundingClientRect(); return { x: r.left, y: r.top + scrollY, w: r.width, h: r.height }; });
+  await pg.setContent(`<canvas id="c"></canvas>`);
+  const px = await pg.evaluate(async ({ b64, rect }) => {
+    const im = new Image(); im.src = 'data:image/jpeg;base64,' + b64; await im.decode();
+    const c = document.getElementById('c'); c.width = im.width; c.height = im.height; const ctx = c.getContext('2d'); ctx.drawImage(im, 0, 0);
+    const at = (x, y) => Array.from(ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data).slice(0, 3);
+    // the badge sits just above the top-left corner of the box; the picture's own logo is inside the box
+    return { badge: at(rect.x + 10, rect.y - 14), plain: at(rect.x + rect.w + 200, rect.y + 5), width: im.width };
+  }, { b64: a.picture.toString('base64'), rect });
+  check('annotate: a dark badge is drawn just above the element, and elsewhere the page is not covered', Math.max(...px.badge) < 90 && Math.min(...px.plain) > 200 && px.width === 1280, JSON.stringify(px));
+  await bl.close();
+
+  // saved files, report section and nothing leaking into results.json
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'a11y-ann-'));
+  await writeResults(dir, res, {});
+  const saved = JSON.parse(await fs.readFile(path.join(dir, 'results.json'), 'utf8'));
+  const rec = saved.pages[0].sight && saved.pages[0].sight.annotated;
+  check('annotate: files are saved and the record names them; no raw picture bytes in results.json', rec && (await fs.access(path.join(dir, rec.picture)).then(() => true, () => false)) && (await fs.access(path.join(dir, rec.tab.file)).then(() => true, () => false)) && !/_annotated|"bytes"/.test(JSON.stringify(saved)));
+  const rep = await fs.readFile(path.join(dir, 'report.html'), 'utf8');
+  check('report: has a "Where the problems are" section with a numbered list, picture alt text and the Tab order', /id="where"/.test(rep) && /<ol class="where">/.test(rep) && /numbered boxes drawn around problems/.test(rep) && /in Tab order/.test(rep) && /First link/.test(rep));
+  const b2 = await (async () => { for (const o of [{ channel: 'chrome' }, { channel: 'msedge' }, {}]) { try { return await chromium.launch({ args: process.env.A11Y_NO_SANDBOX ? ['--no-sandbox', '--disable-dev-shm-usage'] : [], ...o }); } catch { /* next */ } } return null; })();
+  const rp = await (await b2.newContext()).newPage(); await rp.setContent(rep);
+  const ax = await new AxeBuilder({ page: rp }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();
+  check('report with annotated pictures has no axe violations', ax.violations.length === 0, ax.violations.map((v) => v.id + ' x' + v.nodes.length).join(', '));
+  await b2.close();
+  const { rebuildReport } = await import('../engine/output.mjs');
+  await rebuildReport(dir, {});
+  check('report: rebuilding from disk keeps the pictures and the section', /id="where"/.test(await fs.readFile(path.join(dir, 'report.html'), 'utf8')) && /data:image\/jpeg;base64/.test(await fs.readFile(path.join(dir, 'report.html'), 'utf8')));
+  site.close();
 }
 
 console.log(`Eval (competitor learnings): ${total - fails} of ${total} checks passed.`);

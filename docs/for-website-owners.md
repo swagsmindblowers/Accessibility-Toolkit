@@ -39,6 +39,13 @@ The check goes gently, a couple of pages at a time with a pause between each, so
 
 Each problem says how it was found. "A fixed test" is reliable. "A measurement that can be wrong" means please look at it yourself before acting.
 
+## Where the problems are, and handing them to your developer
+- **Where the problems are on the page:** for the pages that were looked at more closely, the report shows a picture with numbered boxes around some of the most serious problems, and a list saying what each number is. A second picture shows the order the Tab key would visit controls, drawn as numbered dots joined by a line (worked out from the page code, so it can differ a little from a real browser).
+- **Ready to paste into a ticket:** in "Technical details for your developer", every problem has a block of text you can copy into an email or a bug tracker.
+- **Spreadsheet:** choose "Open the list of problems as a spreadsheet" to get `issues.csv`, one row per problem.
+- **Links that did not work:** the report lists addresses that gave an error while the site was explored, and the page that linked to each. Try them in your browser first, because some sites block automated visitors.
+- **Your last checks:** counts of the kinds of problem found in your last few checks of the same site. These are counts, not a score, and checks of different sizes are not comparable.
+
 ## Hear your pages and see them the way others do
 After a check you can choose **Hear a page read aloud**. The app reads one of your pages aloud with a voice on your computer, the way a screen reader might, and shows the words on screen as it goes. Listen for things that make no sense without the picture, such as "button, no name" or a row of links that all say "Read more". If your computer has no voice installed, the app tells you and still shows the written version.
 

@@ -45,11 +45,25 @@ export async function writeResults(outDir, r, opts = {}) {
     }
     renderUris.set(p.url, p._renders.map((m) => ({ mode: m.mode, label: m.label, describe: m.describe, uri: 'data:image/jpeg;base64,' + m.bytes.toString('base64') })));
   }
+  // pictures with numbered boxes on the problems, and the order the Tab key visits controls
+  const annotatedUris = new Map();
+  for (const [i, p] of r.pages.entries()) {
+    const a = p._annotated;
+    if (!a) continue;
+    await fs.mkdir(path.join(outDir, 'screenshots'), { recursive: true });
+    p.sight = p.sight || { modes: [] };
+    const rec = { items: a.items, picture: null, tab: null };
+    const nn = String(i + 1).padStart(3, '0');
+    if (a.picture) { rec.picture = `screenshots/${nn}-problems.jpg`; await fs.writeFile(path.join(outDir, rec.picture), a.picture); }
+    if (a.tab) { rec.tab = { file: `screenshots/${nn}-tab-order.jpg`, count: a.tab.count, names: a.tab.names }; await fs.writeFile(path.join(outDir, rec.tab.file), a.tab.bytes); }
+    p.sight.annotated = rec;
+    if (annotatedUris.size < 3) annotatedUris.set(p.url, { picture: a.picture ? 'data:image/jpeg;base64,' + a.picture.toString('base64') : null, tab: a.tab ? 'data:image/jpeg;base64,' + a.tab.bytes.toString('base64') : null });
+  }
   const shotUris = new Map(r.pages.filter((p) => p._shot).map((p) => [p.url, 'data:image/jpeg;base64,' + p._shot.toString('base64')]));
   await fs.writeFile(path.join(outDir, 'results.json'), JSON.stringify({
     schema: r.schema, toolVersion: r.toolVersion, cms: r.cms, target: r.target, started: r.started, cancelled: !!r.cancelled,
     consent: opts.consent || null, comparison: opts.comparison || null, history: opts.history || null, crawl: r.crawl,
-    pages: r.pages.map(({ _shot, _renders, _drafts, ...rest }) => rest),
+    pages: r.pages.map(({ _shot, _renders, _drafts, _annotated, ...rest }) => rest),
     issues: serial(r.issues), thirdPartyIssues: serial(r.thirdPartyIssues),
   }, null, 2));
   await fs.writeFile(path.join(outDir, 'issues.csv'), issuesToCsv(r.issues));
@@ -58,8 +72,8 @@ export async function writeResults(outDir, r, opts = {}) {
     thirdPartyIssues: r.thirdPartyIssues, crawl: r.crawl,
   }));
   await fs.writeFile(path.join(outDir, 'report.html'), renderHtmlReport({
-    results: { ...r, history: opts.history || null, pages: r.pages.map(({ _shot, _renders, _drafts, ...rest }) => rest) },
-    comparison: opts.comparison || null, session: opts.session || null, shots: shotUris, renders: renderUris,
+    results: { ...r, history: opts.history || null, pages: r.pages.map(({ _shot, _renders, _drafts, _annotated, ...rest }) => rest) },
+    comparison: opts.comparison || null, session: opts.session || null, shots: shotUris, renders: renderUris, annotated: annotatedUris,
   }));
 }
 
@@ -80,6 +94,13 @@ export async function rebuildReport(outDir, { session = null } = {}) {
     }
     if (list.length) renders.set(p.url, list);
   }
-  await fs.writeFile(path.join(outDir, 'report.html'), renderHtmlReport({ results: r, comparison: r.comparison || null, session, shots, renders }));
+  const annotated = new Map();
+  for (const p of r.pages) {
+    const a = p.sight && p.sight.annotated;
+    if (!a || annotated.size >= 3) continue;
+    const rd = async (f) => { try { return 'data:image/jpeg;base64,' + (await fs.readFile(path.join(outDir, f))).toString('base64'); } catch { return null; } };
+    annotated.set(p.url, { picture: a.picture ? await rd(a.picture) : null, tab: a.tab ? await rd(a.tab.file) : null });
+  }
+  await fs.writeFile(path.join(outDir, 'report.html'), renderHtmlReport({ results: r, comparison: r.comparison || null, session, shots, renders, annotated }));
   return r;
 }

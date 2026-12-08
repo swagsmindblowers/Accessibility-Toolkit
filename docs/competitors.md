@@ -36,3 +36,6 @@ Note the gap between "up to 80%" (Axe) and "30%" (ARC) for what automation can f
 2. **Keep the one-page, in-browser use case out of scope.** The free extensions do it well. Our value is the owner who runs a whole-site check and gets a plain plan.
 3. **Borrow ideas worth testing:** ARC's separation of "errors" from "possible issues that need a person" (we have this as method labels), and a quick single-page mode for speed.
 4. **Do not copy the "zero false positives" or "80%" style of claim.** We have no data to support either.
+
+## What we did about it (8 December 2026)
+After this review we added: owner wording for all 91 axe rules we run (it was 34), numbered boxes on the page for the most serious problems and a Tab-order picture, ready-to-paste ticket text and a CSV, a "links that did not work" section with the page that linked to each, and a counts-only history of past checks. Still not done: element-by-element guided confirmation, optional AAA and experimental axe rules, and anything that needs a login or a particular page state. None of this has been compared with the other tools on real sites.

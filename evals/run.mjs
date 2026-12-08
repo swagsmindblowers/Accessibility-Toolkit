@@ -734,7 +734,7 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
     /How your site looks and sounds to different people/.test(rep) && /What a screen reader would announce/.test(rep) && /How the page looks to different people/.test(rep));
   check('report: says the transcript and pictures are approximations, not real assistive technology', /approximations/.test(rep) && /simulations/.test(rep) && /Real screen readers/.test(rep));
   check('report: shows the (no name) button from the known page in the transcript', /button, \(no name\)/.test(rep));
-  check('report: every picture has alt text that names the mode', (rep.match(/<figure>/g) || []).length === 40 && /alt="The top of the page titled Colours, in shades of grey/.test(rep) && !/<img(?![^>]*alt=)/.test(rep));
+  check('report: every picture has alt text that names the mode', (rep.match(/<figure><figcaption><strong>(?!The order the Tab)/g) || []).length === 40 && /alt="The top of the page titled Colours, in shades of grey/.test(rep) && !/<img(?![^>]*alt=)/.test(rep));
   check('report: no em dashes and no accessibility claims', !rep.includes('\u2014') && !/\b(is|are) (fully |now )?(accessible|compliant|conformant)\b/i.test(rep.replace(/does not show that the site is accessible or that it meets any standard/g, '').replace(/Whether PDFs and other documents are accessible/g, '')));
   await dp.goto(pathToFileURL(path.join(outSight, 'report.html')).href);
   const axs = await new AxeBuilder({ page: dp }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();
@@ -745,7 +745,7 @@ check('list-style text is reported as not scored for a stated reason', !!lst && 
   // the report can be rebuilt from disk (as the app does after a human-testing session) and keeps the pictures
   await rebuildReport(outSight);
   const rep2 = await fs.readFile(path.join(outSight, 'report.html'), 'utf8');
-  check('report: rebuilding it from the saved files keeps the pictures of the first three pages', (rep2.match(/<figure>/g) || []).length === 24);
+  check('report: rebuilding it from the saved files keeps the pictures of the first three pages', (rep2.match(/<figure><figcaption><strong>(?!The order the Tab)/g) || []).length === 24);
   // an audit without sight still renders the reading section and not the pictures part
   const plain = await fs.readFile(path.join(outCrawl, 'report.html'), 'utf8');
   check('report: without sight there is a screen reader part and no pictures part', /What a screen reader would announce/.test(plain) && !/How the page looks to different people/.test(plain));

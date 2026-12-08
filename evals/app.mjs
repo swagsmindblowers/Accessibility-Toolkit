@@ -417,7 +417,7 @@ check('eight overlapping saves, a picture and a note on the same step: every one
 await win.click('#ses-update');
 await win.waitForFunction(() => document.getElementById('ses-message').textContent.startsWith('Done'));
 const rebuilt = await fs.readFile(path.join(runDir, 'report.html'), 'utf8');
-check('the rebuilt report keeps the visual pictures and the screen reader part', rebuilt.includes('How the page looks to different people') && rebuilt.includes('What a screen reader would announce') && (rebuilt.match(/<figure>/g) || []).length === 24);
+check('the rebuilt report keeps the visual pictures and the screen reader part', rebuilt.includes('How the page looks to different people') && rebuilt.includes('What a screen reader would announce') && (rebuilt.match(/<figure><figcaption><strong>(?!The order the Tab)/g) || []).length === 24);
 check('the rebuilt report has a "Confirmed by a person" section with the notes', rebuilt.includes('Confirmed by a person') && rebuilt.includes('Pictures had no description when read aloud'));
 await win.click('#ses-back');
 await win.waitForFunction(() => !document.getElementById('screen-results').hidden);
