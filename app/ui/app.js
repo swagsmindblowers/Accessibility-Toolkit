@@ -188,6 +188,7 @@ async function act(promise, okText) {
   $('res-message').textContent = r && r.ok === false ? (r.error || 'That did not work.') : okText;
 }
 $('open-report').addEventListener('click', () => act(window.a11y.openReport(currentDir), 'The report is opening in your web browser.'));
+$('open-csv').addEventListener('click', () => act(window.a11y.openCsv(currentDir), 'The spreadsheet is opening.'));
 $('open-folder').addEventListener('click', () => act(window.a11y.openFolder(currentDir), 'The results folder is opening.'));
 $('save-pdf').addEventListener('click', async () => {
   $('res-message').textContent = 'Making the PDF';

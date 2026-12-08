@@ -206,6 +206,7 @@ ipcMain.handle('feedback:save', async (e, { text, mood, wasTrying, includeHost }
 });
 ipcMain.handle('feedback:preview', async (e) => { guard(e); return { lines: log.size(), hasRun: !!lastRun, host: lastRun ? lastRun.host : null }; });
 ipcMain.handle('report:open', async (e, dir) => { guard(e); return openPath(path.join(dirArg(runsRoot, dir), 'report.html')); });
+ipcMain.handle('csv:open', async (e, dir) => { guard(e); const f = path.join(dirArg(runsRoot, dir), 'issues.csv'); if (!(await fs.access(f).then(() => true, () => false))) return { ok: false, error: 'This check was made by an older version and has no spreadsheet. Run the check again to get one.' }; return openPath(f); });
 ipcMain.handle('folder:open', async (e, dir) => { guard(e); return openPath(dirArg(runsRoot, dir)); });
 ipcMain.handle('link:open', async (e, url) => {
   guard(e);

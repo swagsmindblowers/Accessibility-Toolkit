@@ -106,7 +106,7 @@ check('speech recognition works inside the app (worker, model and runtime are al
 
 // ---------- the page is locked down ----------
 check('the page has no access to Node', (await win.evaluate(() => [typeof require, typeof process, typeof module].join())) === 'undefined,undefined,undefined');
-check('the page can only ask for the named requests', (await win.evaluate(() => Object.keys(window.a11y).sort().join())) === 'aiGet,aiRemoveKey,aiSave,aiTest,attachPhoto,feedbackInfo,getSession,info,onEvent,openFolder,openLink,openReport,readingPage,readingPages,rebuildReport,runs,saveFeedback,savePdf,setStep,startAudit,stopAudit,summary');
+check('the page can only ask for the named requests', (await win.evaluate(() => Object.keys(window.a11y).sort().join())) === 'aiGet,aiRemoveKey,aiSave,aiTest,attachPhoto,feedbackInfo,getSession,info,onEvent,openCsv,openFolder,openLink,openReport,readingPage,readingPages,rebuildReport,runs,saveFeedback,savePdf,setStep,startAudit,stopAudit,summary');
 check('a folder outside the results folder is refused', await win.evaluate(() => window.a11y.openFolder('/etc').then(() => false, () => true)));
 check('a non-web link is refused', (await win.evaluate(() => window.a11y.openLink('file:///etc/passwd'))).ok === false);
 
@@ -305,7 +305,12 @@ check('the folder name has no characters Windows rejects', !/[<>:"|?*]/.test(pat
 await win.click('#open-report');
 check('open report answers in words', (await win.locator('#res-message').innerText()).includes('opening'));
 await win.click('#open-folder');
+await win.waitForFunction(() => document.getElementById('res-message').textContent.includes('folder'));
 check('open folder answers in words', (await win.locator('#res-message').innerText()).includes('opening'));
+await win.click('#open-csv');
+await win.waitForFunction(() => document.getElementById('res-message').textContent.includes('spreadsheet'));
+check('open spreadsheet answers in words', (await win.locator('#res-message').innerText()).includes('spreadsheet'));
+check('the run folder has issues.csv', await fs.access(path.join(runDir, 'issues.csv')).then(() => true, () => false));
 await win.click('#save-pdf');
 await win.waitForFunction(() => document.getElementById('res-message').textContent.includes('report.pdf'));
 const pdf = await fs.readFile(path.join(runDir, 'report.pdf'));

@@ -1,6 +1,7 @@
 // The report an owner opens: one self-contained HTML file (styles and pictures inline).
 // It is built to the standard it checks: real headings, a skip link, table headers, dark text on a light page,
 // links underlined, and meaning never carried by colour alone.
+import { ticketText } from './handoff.mjs';
 import { CANNOT_TELL } from '../scanners/report.mjs';
 import { SEVERITY_ORDER } from '../scanners/triage.mjs';
 import { plainFor, topThree } from '../engine/plain.mjs';
@@ -230,7 +231,7 @@ ${[...bad, ...sus.filter((p) => !p.hearing.flash.flagged)].length ? `<ul>${[...b
   out.push('<h2 id="dev">Technical details for your developer</h2><p>You do not need to read this part. Send it to whoever looks after your website.</p>');
   for (const i of [...real, ...advisory, ...thirdPartyIssues]) {
     if (!i.evidence || !i.evidence.length) continue;
-    out.push(`<details><summary>${esc(plainFor(i.key, i.title).title)} (${esc(i.key)})</summary>${list(i.evidence.map((e) => `<a href="${esc(e.url)}">${esc(e.url)}</a><br>Selector: <code>${esc(e.selector)}</code><br>HTML: <code>${esc(e.html)}</code>${e.note ? `<br>${esc(e.note)}` : ''}`))}</details>`);
+    out.push(`<details><summary>${esc(plainFor(i.key, i.title).title)} (${esc(i.key)})</summary>${list(i.evidence.map((e) => `<a href="${esc(e.url)}">${esc(e.url)}</a><br>Selector: <code>${esc(e.selector)}</code><br>HTML: <code>${esc(e.html)}</code>${e.note ? `<br>${esc(e.note)}` : ''}`))}<p><strong>Ready to paste into a ticket:</strong></p><pre>${esc(ticketText(i))}</pre></details>`);
   }
 
   out.push(`<h2 id="cannot">What this cannot tell you</h2>${list(CANNOT_TELL.map(esc))}

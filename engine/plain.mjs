@@ -4,6 +4,7 @@
 // Wording rules: no jargon, no em dashes, never say a site "is accessible" or "complies". Platform steps say
 // "look for" where the exact menu label differs between versions, rather than inventing a path.
 import { pageKey } from '../scanners/crawl.mjs';
+import { PLAIN_AXE } from './plain-axe.mjs';
 
 // boost is an editorial judgement of how badly a problem blocks people, used only to order the top three.
 // 1 = normal, above 1 = blocks people more than its severity label suggests, below 1 = usually minor.
@@ -194,6 +195,9 @@ export const PLAIN = {
   'custom:pdf-links': E('PDF documents need checking', 'PDFs are not tested here. Many PDFs cannot be read by screen readers.', 'Open each PDF with a screen reader or a PDF checker, or put the content on a web page instead.'),
   'custom:embedded-media-captions': E('Embedded videos need checking by a person', 'The tool cannot tell whether captions and transcripts are accurate.', 'Watch each video with captions on and check they are right.'),
 };
+
+// wording for the remaining axe rules (added without overriding anything written by hand above)
+for (const [k, v] of Object.entries(PLAIN_AXE)) if (!PLAIN[k]) PLAIN[k] = v;
 
 export function plainFor(key, fallbackTitle = '') {
   const p = PLAIN[key];

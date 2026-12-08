@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('a11y', {
   readingPage: call('reading:page'),
   openReport: call('report:open'),
   openFolder: call('folder:open'),
+  openCsv: call('csv:open'),
   savePdf: call('report:pdf'),
   getSession: call('session:get'),
   setStep: call('session:set'),
