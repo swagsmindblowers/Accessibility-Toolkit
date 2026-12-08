@@ -116,9 +116,9 @@ export async function runAudit(config, onEvent = () => {}) {
   const variants = new Map();    // pageKey -> { kept, variants: Set }
   const note = (reason, what) => { (skipped[reason] ||= new Set()).add(what); };
 
-  function enqueue(url, where = 'link') {
+  function enqueue(url, where = 'link', from = null) {
     const key = pageKey(url, keyOpts);
-    const entry = { url, key, src: where };
+    const entry = { url, key, src: where, from };
     queue.push(entry);
     pending.set(key, entry);
     seen.set(key, url);
@@ -252,7 +252,7 @@ export async function runAudit(config, onEvent = () => {}) {
         const ctx = { siteUrl, seen, keepQuery: keyOpts.keepQuery, isDisallowed: robots.isDisallowed };
         for (const h of links) {
           const c = classifyLink(h, landed, ctx);
-          if (c.reason === 'queue') { enqueue(c.href, 'link'); continue; }
+          if (c.reason === 'queue') { enqueue(c.href, 'link', landed); continue; }
           if (c.reason === 'other-site') { note('other-site', h); (otherSites[c.detail] ||= new Set()).add(new URL(h, landed).href); }
           else if (c.reason === 'query-variant' || c.reason === 'already-seen') {
             if (c.reason === 'query-variant') {
@@ -348,7 +348,7 @@ export async function runAudit(config, onEvent = () => {}) {
       });
       onEvent({ type: 'page-done', index: pages.length, url: landed });
     } catch (e) {
-      failures.push({ url, error: e.message });
+      failures.push({ url, error: e.message, ...(entry.from ? { linkedFrom: entry.from } : {}), ...(/^HTTP (4|5)\d\d/.test(e.message) ? { broken: true } : {}) });
       onEvent({ type: 'page-failed', url, error: e.message });
     } finally {
       // After a network failure (connection refused, DNS error) Chrome can take a very long time to close the tab.

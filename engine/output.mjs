@@ -48,7 +48,7 @@ export async function writeResults(outDir, r, opts = {}) {
   const shotUris = new Map(r.pages.filter((p) => p._shot).map((p) => [p.url, 'data:image/jpeg;base64,' + p._shot.toString('base64')]));
   await fs.writeFile(path.join(outDir, 'results.json'), JSON.stringify({
     schema: r.schema, toolVersion: r.toolVersion, cms: r.cms, target: r.target, started: r.started, cancelled: !!r.cancelled,
-    consent: opts.consent || null, comparison: opts.comparison || null, crawl: r.crawl,
+    consent: opts.consent || null, comparison: opts.comparison || null, history: opts.history || null, crawl: r.crawl,
     pages: r.pages.map(({ _shot, _renders, _drafts, ...rest }) => rest),
     issues: serial(r.issues), thirdPartyIssues: serial(r.thirdPartyIssues),
   }, null, 2));
@@ -58,7 +58,7 @@ export async function writeResults(outDir, r, opts = {}) {
     thirdPartyIssues: r.thirdPartyIssues, crawl: r.crawl,
   }));
   await fs.writeFile(path.join(outDir, 'report.html'), renderHtmlReport({
-    results: { ...r, pages: r.pages.map(({ _shot, _renders, _drafts, ...rest }) => rest) },
+    results: { ...r, history: opts.history || null, pages: r.pages.map(({ _shot, _renders, _drafts, ...rest }) => rest) },
     comparison: opts.comparison || null, session: opts.session || null, shots: shotUris, renders: renderUris,
   }));
 }

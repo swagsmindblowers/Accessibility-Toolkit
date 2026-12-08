@@ -438,6 +438,7 @@ await win.click('button[type=submit]');
 await win.waitForFunction(() => !document.getElementById('screen-results').hidden);
 const cmp = await win.locator('#res-compare').innerText();
 check('the second run says what changed since the first', /Since your last check/.test(cmp) && /0 new/.test(cmp), cmp);
+check('and shows how many kinds of problem the last checks found, as counts only', await win.locator('#res-trend').isVisible() && /Your last \d+ checks/.test(await win.locator('#res-trend').innerText()) && /counts only/.test(await win.locator('#res-trend').innerText()), await win.locator('#res-trend').innerText());
 
 // ---------- stopping ----------
 await win.click('#again');

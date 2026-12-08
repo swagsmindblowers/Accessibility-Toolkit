@@ -16,7 +16,7 @@ import { createLog, buildFeedback, runNumbers, MOODS } from './feedback.mjs';
 import { createProvider, REASON_TEXT, KINDS } from '../engine/ai/provider.mjs';
 import { describeConsent, safeHost } from '../engine/ai/consent.mjs';
 import { estimateCost, estimateTokens } from '../engine/ai/cost.mjs';
-import { runFolderName, inside, listRuns, previousRun, summaryFor } from './runs.mjs';
+import { runFolderName, inside, listRuns, previousRun, summaryFor, buildHistory } from './runs.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const uiDir = path.join(here, 'ui');
@@ -122,7 +122,7 @@ ipcMain.handle('audit:start', async (e, { address, size, consent, useAi, aiConse
       lastRun = { host, numbers: runNumbers({ ...results, crawl: results.crawl }) };
       log.add('run', `finished: ${results.pages.length} pages`);
       const consent_ = { ownerConfirmed: true, at: new Date().toISOString() };
-      await writeResults(dir, results, { comparison, consent: consent_ });
+      await writeResults(dir, results, { comparison, consent: consent_, history: buildHistory(prev, results, comparison) });
       await saveSession(path.join(dir, 'session.json'), generateSession(results));
       const saved = JSON.parse(await fs.readFile(path.join(dir, 'results.json'), 'utf8'));
       send({ type: 'finished', dir, summary: summaryFor(saved, topThree) });

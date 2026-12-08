@@ -101,6 +101,15 @@ export function renderHtmlReport({ results, comparison = null, session = null, s
 <p>A problem that is no longer found may still be there if the test did not look at the same part of the page, so please check anything you were told was fixed.</p>`);
   }
 
+  const hist = results.history;
+  if (Array.isArray(hist) && hist.length >= 2) {
+    out.push(`<h2 id="trend">Your last ${hist.length} checks</h2>
+<p>These are counts only, not a score. A check of more pages usually finds more kinds of problem, so compare checks of the same size. A drop in the count does not show that the site is in good shape.</p>
+<table><caption>Past checks of this website, oldest first</caption><thead><tr><th scope="col">Date</th><th scope="col">Pages checked</th><th scope="col">Kinds of problem found</th><th scope="col">No longer found</th><th scope="col">New</th></tr></thead><tbody>
+${hist.map((h) => `<tr><th scope="row">${esc(h.date || 'unknown')}</th><td>${esc(h.pages)}</td><td>${esc(h.kindsOfProblem)}</td><td>${h.fixed != null ? esc(h.fixed) : 'Not compared'}</td><td>${h.new != null ? esc(h.new) : 'Not compared'}</td></tr>`).join('')}
+</tbody></table>`);
+  }
+
   out.push('<h2 id="all">All the problems found, most serious first</h2>');
   for (const sev of SEVERITY_ORDER.filter((s) => s !== 'Advisory')) {
     const g = real.filter((i) => i.severity === sev);
@@ -113,7 +122,7 @@ export function renderHtmlReport({ results, comparison = null, session = null, s
   if (advisory.length || (crawl && crawl.failures && crawl.failures.length)) {
     out.push('<h2 id="person">Things a person needs to check</h2><p>The tool cannot decide these. Please look at them yourself.</p>');
     advisory.forEach((i) => out.push(issueCard(i, cms, 3)));
-    for (const f of (crawl && crawl.failures) || []) out.push(`<p>Could not check <a href="${esc(f.url)}">${esc(f.url)}</a>: ${esc(f.error)}. If this is a link on your site, it may be broken.</p>`);
+    for (const f of ((crawl && crawl.failures) || []).filter((x) => !x.broken)) out.push(`<p>Could not check <a href="${esc(f.url)}">${esc(f.url)}</a>: ${esc(f.error)}. If this is a link on your site, it may be broken.</p>`);
   }
 
   if (thirdPartyIssues.length) {
@@ -212,6 +221,16 @@ ${[...bad, ...sus.filter((p) => !p.hearing.flash.flagged)].length ? `<ul>${[...b
       out.push(`<p>An AI model (${esc(ai.model)}, through ${esc(ai.provider)}) looked at a small sample of pictures and wording. Nothing else was sent: no cookies, nothing typed into a form, and email addresses and phone numbers were replaced first. It made ${ai.calls} request${ai.calls === 1 ? '' : 's'}${ai.cached ? `, and reused ${ai.cached} earlier answer${ai.cached === 1 ? '' : 's'}` : ''}. The cost is an estimate, about ${esc(String(ai.cost))} in the money units of your provider, against the limit of ${esc(String(ai.cap))} that you set.</p>
 <p>${ai.stoppedBecause ? `<strong>It stopped early:</strong> ${esc(ai.stoppedText || '')} ` : ''}Every AI finding is marked "Judged by an AI model" and is an opinion for a person to confirm. An AI can be wrong in both directions, so a page with no AI findings has not been shown to be fine.</p>`);
     }
+  }
+
+  // ---- links that did not work (found while crawling) ----
+  const broken = ((crawl && crawl.failures) || []).filter((f) => f.broken);
+  if (broken.length) {
+    out.push(`<h2 id="broken">Links that did not work</h2>
+<p>While looking through your site, these addresses answered with an error. If a link on your site points to one of them, visitors will land on an error page. Some may be pages that are only blocked for automated visitors, so please try each one in your browser.</p>
+<table><caption>Addresses that returned an error</caption><thead><tr><th scope="col">Address</th><th scope="col">What happened</th><th scope="col">Linked from</th></tr></thead><tbody>
+${broken.slice(0, 50).map((f) => `<tr><th scope="row"><a href="${esc(f.url)}">${esc(f.url)}</a></th><td>${esc(f.error)}</td><td>${f.linkedFrom ? `<a href="${esc(f.linkedFrom)}">${esc(f.linkedFrom)}</a>` : 'Not known'}</td></tr>`).join('')}
+</tbody></table>${broken.length > 50 ? `<p>Showing 50 of ${broken.length}. The rest are in results.json.</p>` : ''}`);
   }
 
   out.push(`<h2 id="pages">Pages checked</h2><table><caption>Every page the tool checked</caption><thead><tr><th scope="col">Page</th><th scope="col">Problems</th><th scope="col">Reading level of main text</th></tr></thead><tbody>`);

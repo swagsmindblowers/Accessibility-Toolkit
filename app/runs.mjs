@@ -51,7 +51,7 @@ export function summaryFor(results, topThree) {
   return {
     site: (() => { try { return new URL(results.target).host; } catch { return results.target; } })(),
     pages: results.pages.length, issues: results.issues.length, thirdParty: results.thirdPartyIssues.length,
-    cancelled: !!results.cancelled, comparison: results.comparison || null, cms: results.cms || null, top,
+    cancelled: !!results.cancelled, comparison: results.comparison || null, history: Array.isArray(results.history) ? results.history : [], cms: results.cms || null, top,
     hasReading: results.pages.some((p) => p.reading && p.reading.lines && p.reading.lines.length),
     sightPages: results.pages.filter((p) => p.sight).length,
     elapsedSeconds: (results.crawl && results.crawl.elapsedSeconds) ?? null,
@@ -61,4 +61,14 @@ export function summaryFor(results, topThree) {
     flashWatched: results.pages.filter((p) => p.hearing && p.hearing.flash && p.hearing.flash.reliable !== false).length,
     flashFound: results.pages.filter((p) => p.hearing && p.hearing.flash && p.hearing.flash.flagged).length,
   };
+}
+
+// A short record of past checks of one site: counts only, newest last, at most 8. Built from the previous results.json
+// (which carries its own history) so there is no separate file to keep in step. Counts are not scores: a check of
+// 10 pages and a check of 150 pages are not comparable, so each entry says how many pages it covered.
+export function buildHistory(prev, results, comparison = null, max = 8) {
+  const entry = (r, cmp) => ({ date: String(r.started || '').slice(0, 10), pages: (r.pages || []).length, kindsOfProblem: (r.issues || []).length,
+    ...(cmp ? { fixed: cmp.fixed, new: cmp.new, remaining: cmp.remaining } : {}) });
+  const before = prev ? (Array.isArray(prev.history) && prev.history.length ? prev.history : [entry(prev, null)]) : [];
+  return [...before, entry(results, comparison)].slice(-max);
 }

@@ -159,6 +159,9 @@ function showResults(s, fresh) {
   const c = $('res-compare');
   c.hidden = !s.comparison;
   if (s.comparison) c.textContent = `Since your last check of the same pages: ${s.comparison.fixed} problem${s.comparison.fixed === 1 ? '' : 's'} no longer found, ${s.comparison.new} new, ${s.comparison.remaining} still there.`;
+  const tr = $('res-trend'); const hist = s.history || [];
+  tr.hidden = hist.length < 2;
+  if (hist.length >= 2) tr.textContent = `Your last ${hist.length} checks of this site found ${hist.map((h) => h.kindsOfProblem).join(', then ')} kinds of problem. These are counts only, and checks of different sizes are not comparable.`;
   $('h-top').textContent = s.top.length ? `The ${s.top.length} thing${s.top.length === 1 ? '' : 's'} that matter most` : 'No serious problems were found by the tests that ran';
   const ol = $('res-top'); ol.textContent = '';
   for (const t of s.top) {
