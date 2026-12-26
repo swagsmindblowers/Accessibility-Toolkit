@@ -233,7 +233,7 @@ async function lArgsBrowser() {
   check('judges: focus not visible becomes a finding', f('ai-focus-not-visible').length >= 1);
   check('every AI finding is labelled "ai", medium confidence, and says it is an opinion', all.filter((x) => x.id.startsWith('ai-')).every((x) => x.method === 'ai' && x.confidence === 'medium' && x.elements.every((e) => /AI opinion \(please confirm\)/.test(e.note))));
   check('AI findings never reach the top three on their own', topThree(on.issues).every((t) => !t.key.includes('ai-')));
-  check('results are schema 5 and say what the AI did, with an estimated cost under the cap', on.schema === 5 && on.crawl.ai.state === 'on' && on.crawl.ai.calls === mock.hits && on.crawl.ai.cost > 0 && on.crawl.ai.cost <= 1 && on.crawl.ai.costIsEstimate === true, JSON.stringify(on.crawl.ai));
+  check('results are schema 6 and say what the AI did, with an estimated cost under the cap', on.schema === 6 && on.crawl.ai.state === 'on' && on.crawl.ai.calls === mock.hits && on.crawl.ai.cost > 0 && on.crawl.ai.cost <= 1 && on.crawl.ai.costIsEstimate === true, JSON.stringify(on.crawl.ai));
 
   // what was actually sent
   const sent = JSON.stringify(mock.requests.map((r) => r.body));
