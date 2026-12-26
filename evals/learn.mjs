@@ -9,6 +9,9 @@ import { renderHtmlReport } from '../report/html.mjs';
 import { buildHistory, summaryFor } from '../app/runs.mjs';
 import { topThree } from '../engine/plain.mjs';
 import { chooseTargets, annotatePage } from '../engine/senses/annotate.mjs';
+import { setCheck, checkSummary, checkProgress, saveSession, loadSession } from '../session/store.mjs';
+import { generateSession } from '../session/generate.mjs';
+import { rebuildReport } from '../engine/output.mjs';
 import { collectChecks, newRun, finishChecks, questionFor, signature } from '../engine/senses/checks.mjs';
 import { writeResults } from '../engine/output.mjs';
 import AxeBuilder from '@axe-core/playwright';
@@ -207,7 +210,63 @@ const check = (name, ok, extra = '') => { total++; if (!ok) { fails++; console.l
   await writeResults(dir, on, {});
   const saved = JSON.parse(await fs.readFile(path.join(dir, 'results.json'), 'utf8'));
   check('checks: pictures are saved under checks/ and results.json names them without containing picture bytes', saved.checks.length === on.checks.length && saved.checks.every((c) => c.files.length >= 1 && !('_files' in c) && !('sig' in c)) && (await Promise.all(saved.checks.flatMap((c) => c.files.map((f) => fs.access(path.join(dir, f.file)).then(() => true, () => false))))).every(Boolean) && !/"bytes"/.test(JSON.stringify(saved)));
+  // a confirmed problem comes back with its picture when the report is rebuilt from disk
+  let ses = generateSession(on);
+  ses = setCheck(ses, ses.checks[0].id, { answer: 'no', notes: 'faint' });
+  await rebuildReport(dir, { session: ses });
+  const rebuilt = await fs.readFile(path.join(dir, 'report.html'), 'utf8');
+  check('checks: rebuilding the report with a confirmed problem includes its picture with a text description', /id="confirmed-problems"/.test(rebuilt) && /<figure><img src="data:image\/jpeg;base64,[^"]+" alt="[^"]+">/.test(rebuilt.slice(rebuilt.indexOf('confirmed-problems'))));
   await bl.close(); site.close();
+}
+
+// H. answers: saving, summary, older files, generation
+{
+  const mkc = (id, type) => ({ id, type, question: 'q', describe: 'd', issueKey: 'axe:color-contrast', selector: '#' + id, html: '<x>', text: 't', pages: ['u'], files: [{ file: `checks/${id}-a.jpg`, label: 'normal' }], answer: null, notes: '' });
+  const base = { version: 2, steps: [], checks: [mkc('c001', 'contrast'), mkc('c002', 'contrast'), mkc('c003', 'link'), mkc('c004', 'alt')] };
+  const a1 = setCheck(base, 'c001', { answer: 'yes' });
+  check('answers: a valid answer is saved on a new object and the old one is untouched', a1.checks[0].answer === 'yes' && base.checks[0].answer === null && a1 !== base);
+  let e1 = ''; try { setCheck(base, 'c999', { answer: 'yes' }); } catch (e) { e1 = e.message; }
+  let e2 = ''; try { setCheck(base, 'c001', { answer: 'maybe' }); } catch (e) { e2 = e.message; }
+  check('answers: an unknown question or an unknown answer is refused with a plain message', /No such question/.test(e1) && /Answer must be one of/.test(e2));
+  check('answers: notes are capped at 500 characters and a later note does not wipe the answer', setCheck(a1, 'c001', { notes: 'x'.repeat(900) }).checks[0].notes.length === 500 && setCheck(a1, 'c001', { notes: 'hi' }).checks[0].answer === 'yes');
+  check('answers: an answer can be changed and cleared', setCheck(a1, 'c001', { answer: 'no' }).checks[0].answer === 'no' && setCheck(a1, 'c001', { answer: null }).checks[0].answer === null);
+  let s2 = setCheck(base, 'c001', { answer: 'yes' }); s2 = setCheck(s2, 'c002', { answer: 'no' }); s2 = setCheck(s2, 'c003', { answer: 'unsure' });
+  const sum = checkSummary(s2, { seen: 1801 });
+  check('summary: counts fine, problem, unsure and not answered, by type, and how many were seen but not asked', sum.total === 4 && sum.fine === 1 && sum.problem === 1 && sum.unsure === 1 && sum.notAnswered === 1 && sum.byType.contrast.fine === 1 && sum.byType.contrast.problem === 1 && sum.byType.link.unsure === 1 && sum.notAsked === 1797, JSON.stringify(sum));
+  check('progress: three of four answered is not complete, four of four is', checkProgress(s2).done === 3 && !checkProgress(s2).complete && checkProgress(setCheck(s2, 'c004', { answer: 'yes' })).complete);
+  check('older session files with no questions still work', checkSummary({ steps: [] }).total === 0 && checkProgress({ steps: [] }).total === 0 && (() => { try { setCheck({ steps: [] }, 'c001', { answer: 'yes' }); return false; } catch { return true; } })());
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'a11y-ses-'));
+  await saveSession(path.join(dir, 'session.json'), s2);
+  check('answers survive a save and load', (await loadSession(path.join(dir, 'session.json'))).checks[1].answer === 'no');
+  const res = { target: 'https://a.org/', pages: [{ url: 'https://a.org/', title: 'A', custom: [], axe: { violations: [] }, meta: {} }], checks: [{ ...mkc('c001', 'contrast'), alt: undefined }, { id: 'c002', type: 'alt', files: [] }], crawl: { checks: { candidates: 50 } }, issues: [] };
+  const gs = generateSession(res);
+  check('generate: copies the questions that have pictures into the session, unanswered, and remembers how many were seen', gs.checks.length === 1 && gs.checks[0].answer === null && gs.checks[0].files.length === 1 && gs.checksSeen === 50 && gs.version === 2);
+  check('generate: results with no questions give an empty list', generateSession({ ...res, checks: undefined, crawl: {} }).checks.length === 0);
+}
+
+// I. report: the one-element answers
+{
+  const mkc = (id, type, answer, extra = {}) => ({ id, type, question: type === 'contrast' ? 'Can you read this text comfortably?' : 'q <b>x</b>', describe: 'A picture of "<script>x</script>"', issueKey: type === 'contrast' ? 'axe:color-contrast' : 'axe:link-in-text-block', selector: '#' + id, html: '<span class="a">t</span>', text: 't', pages: ['https://a.org/', 'https://a.org/b'], files: [], answer, notes: '', ...extra });
+  const session = { date: '2026-12-20', steps: [], checks: [mkc('c001', 'contrast', 'yes'), mkc('c002', 'contrast', 'no', { notes: 'cannot read the second word' }), mkc('c003', 'contrast', 'unsure'), mkc('c004', 'link', 'no'), mkc('c005', 'link', null)], checksSeen: 1801 };
+  const results = { target: 'https://a.org/', started: 'now', cancelled: false, schema: 6, issues: [], thirdPartyIssues: [], crawl: { failures: [] },
+    pages: [{ url: 'https://a.org/', title: 'A', custom: [], thirdParty: [], axe: { violations: [], needsReview: [{ id: 'color-contrast', help: 'x', nodes: 1500 }, { id: 'link-in-text-block', help: 'y', nodes: 36 }] } }] };
+  const html = renderHtmlReport({ results, session });
+  check('answers in the report: a section with the counts asked, fine, problem, could not tell and not answered', /id="element-checks"/.test(html) && /<strong>1<\/strong> was judged fine, <strong>2<\/strong> were judged a problem, <strong>1<\/strong> could not be judged, and 1 has not been answered yet/.test(html), (html.match(/A person was shown[^<]*<strong>[^]*?yet\./) || [''])[0].slice(0, 300));
+  check('answers in the report: says how many more were seen but not asked, and that those have not been reviewed', /The check saw 1796 more items that needed a person but did not ask about them, so those have not been reviewed/.test(html));
+  check('answers in the report: says an answer covers one element only and fine is not a measurement', /covers only the element the person was shown/.test(html) && /not a measurement/.test(html));
+  check('answers in the report: table by kind with the right numbers', /Text that might be hard to read<\/th><td>3<\/td><td>1<\/td><td>1<\/td><td>1<\/td><td>0<\/td>/.test(html) && /Links that might only be told apart by colour<\/th><td>2<\/td><td>0<\/td><td>1<\/td><td>0<\/td><td>1<\/td>/.test(html));
+  check('answers in the report: confirmed problems are listed with their question, note and ticket text; fine ones are not', /id="confirmed-problems"/.test(html) && /cannot read the second word/.test(html) && /Ready to paste into a ticket/.test(html) && /#c002/.test(html) && !/#c001/.test(html));
+  check('answers in the report: the "needs a person" list says how many of the 1500 and 36 were reviewed', /A person has looked at 3 of the 1500: 1 fine, 1 problem, 1 could not be judged\. The other 1497 have not been reviewed/.test(html) && /A person has looked at 1 of the 36: 0 fine, 1 problem, 0 could not be judged\. The other 35 have not been reviewed/.test(html));
+  check('answers in the report: question and picture text from the page is escaped', !/<b>x<\/b>/.test(html) && !/<script>x<\/script>/.test(html));
+  check('answers in the report: the main issue list and the top three are untouched by the answers', JSON.stringify(topThree(results.issues)) === '[]' && /None were found by the tests that ran/.test(html));
+  const none = renderHtmlReport({ results: { ...results }, session: { date: 'x', steps: [], checks: [] } });
+  check('answers in the report: no questions means no such section, and the needs-a-person list still shows the counts without claiming review', !/id="element-checks"/.test(none) && /1500 elements/.test(none) && !/A person has looked at/.test(none));
+  check('answers in the report: no em dashes and no claim of compliance', !/\u2014/.test(html) && !/fully accessible|WCAG[- ]compliant/i.test(html));
+  const bx = await (async () => { for (const o of [{ channel: 'chrome' }, { channel: 'msedge' }, {}]) { try { return await chromium.launch({ args: process.env.A11Y_NO_SANDBOX ? ['--no-sandbox', '--disable-dev-shm-usage'] : [], ...o }); } catch { /* next */ } } return null; })();
+  const rp = await (await bx.newContext()).newPage(); await rp.setContent(html);
+  const axr = await new AxeBuilder({ page: rp }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();
+  check('answers in the report: no axe violations', axr.violations.length === 0, axr.violations.map((v) => v.id + ' x' + v.nodes.length).join(', '));
+  await bx.close();
 }
 
 console.log(`Eval (competitor learnings): ${total - fails} of ${total} checks passed.`);

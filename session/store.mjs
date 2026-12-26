@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 export const RESULTS = ['worked', 'did-not-work', 'could-not-do'];
+export const CHECK_ANSWERS = ['yes', 'no', 'unsure'];   // yes = fine, no = a problem, unsure = could not judge
 const PHOTO_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 const MAX_PHOTO = 10 * 1024 * 1024;
 
@@ -51,3 +52,32 @@ export async function attachPhoto(sessionDir, stepId, srcPath) {
   await fs.copyFile(srcPath, path.join(sessionDir, rel));
   return rel.split(path.sep).join('/');
 }
+
+// ---- one-element questions (see engine/senses/checks.mjs) ----
+// Returns a new session with one question answered. Unknown ids and answers are refused so nonsense cannot be saved.
+export function setCheck(session, id, { answer, notes } = {}) {
+  const list = session.checks || [];
+  const i = list.findIndex((c) => c.id === id);
+  if (i < 0) throw new Error(`No such question: ${id}`);
+  if (answer !== undefined && answer !== null && !CHECK_ANSWERS.includes(answer)) throw new Error(`Answer must be one of ${CHECK_ANSWERS.join(', ')}`);
+  const checks = list.map((c, k) => (k !== i ? c : {
+    ...c,
+    ...(answer !== undefined ? { answer } : {}),
+    ...(notes !== undefined ? { notes: String(notes).slice(0, 500) } : {}),
+  }));
+  return { ...session, checks };
+}
+
+// "Not asked" is what the audit saw but did not turn into a question (the cap); it comes from the results, not the session.
+export function checkSummary(session, { seen = null } = {}) {
+  const list = (session && session.checks) || [];
+  const out = { total: list.length, fine: 0, problem: 0, unsure: 0, notAnswered: 0, byType: {}, notAsked: seen != null ? Math.max(0, seen - list.length) : null };
+  for (const c of list) {
+    const t = (out.byType[c.type] ||= { total: 0, fine: 0, problem: 0, unsure: 0, notAnswered: 0 });
+    t.total++;
+    const k = c.answer === 'yes' ? 'fine' : c.answer === 'no' ? 'problem' : c.answer === 'unsure' ? 'unsure' : 'notAnswered';
+    out[k]++; t[k]++;
+  }
+  return out;
+}
+export const checkProgress = (session) => { const s = checkSummary(session); return { total: s.total, done: s.fine + s.problem + s.unsure, complete: s.total > 0 && s.fine + s.problem + s.unsure === s.total }; };

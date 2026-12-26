@@ -2,6 +2,7 @@
 // It is built to the standard it checks: real headings, a skip link, table headers, dark text on a light page,
 // links underlined, and meaning never carried by colour alone.
 import { ticketText } from './handoff.mjs';
+import { checkSummary } from '../session/store.mjs';
 import { CANNOT_TELL } from '../scanners/report.mjs';
 import { SEVERITY_ORDER } from '../scanners/triage.mjs';
 import { plainFor, topThree } from '../engine/plain.mjs';
@@ -73,8 +74,9 @@ ${esc(METHOD_WORDS[i.method] || '')}</p></div>`;
 }
 
 // opts: { results, comparison?, session?, shots? (Map page url -> data URI), renders? (Map page url -> [{mode,label,describe,uri}]), maxShots = 40 }
-export function renderHtmlReport({ results, comparison = null, session = null, shots = new Map(), renders = new Map(), annotated = new Map(), maxShots = 40 }) {
+export function renderHtmlReport({ results, comparison = null, session = null, shots = new Map(), renders = new Map(), annotated = new Map(), checkPictures = new Map(), maxShots = 40 }) {
   const { issues, thirdPartyIssues, pages, crawl } = results;
+  const hasChecks = !!(session && session.checks && session.checks.length);
   const site = (() => { try { return new URL(results.target).hostname; } catch { return results.target; } })();
   const cms = results.cms;
   const real = issues.filter((i) => !i.advisory);
@@ -119,9 +121,19 @@ ${hist.map((h) => `<tr><th scope="row">${esc(h.date || 'unknown')}</th><td>${esc
   }
   if (!real.length) out.push('<p>None were found by the tests that ran.</p>');
 
-  if (advisory.length || (crawl && crawl.failures && crawl.failures.length)) {
+  const nrTotals = new Map();
+  for (const p of pages) for (const n of (p.axe && p.axe.needsReview) || []) { const e = nrTotals.get(n.id) || { help: n.help, nodes: 0, pages: new Set() }; e.nodes += n.nodes; e.pages.add(p.url); nrTotals.set(n.id, e); }
+  if (advisory.length || nrTotals.size || (crawl && crawl.failures && crawl.failures.filter((x) => !x.broken).length)) {
     out.push('<h2 id="person">Things a person needs to check</h2><p>The tool cannot decide these. Please look at them yourself.</p>');
     advisory.forEach((i) => out.push(issueCard(i, cms, 3)));
+    if (nrTotals.size) {
+      const RULE_TYPE = { 'color-contrast': 'contrast', 'link-in-text-block': 'link' };
+      const sum = hasChecks ? checkSummary(session) : null;
+      out.push(`<h3>Items the automatic test could not decide</h3><ul>${[...nrTotals].sort((a, b) => b[1].nodes - a[1].nodes).map(([id, e]) => {
+        const t = RULE_TYPE[id]; const v = sum && t && sum.byType[t];
+        const reviewed = v ? v.fine + v.problem + v.unsure : 0;
+        return `<li><strong>${esc(plainFor('axe:' + id, e.help).title)}</strong>: ${e.nodes} element${e.nodes === 1 ? '' : 's'} on ${e.pages.size} page${e.pages.size === 1 ? '' : 's'}.${v ? ` A person has looked at ${reviewed} of the ${e.nodes}: ${v.fine} fine, ${v.problem} ${v.problem === 1 ? 'problem' : 'problems'}, ${v.unsure} could not be judged. The other ${Math.max(0, e.nodes - reviewed)} have not been reviewed.` : ''}</li>`; }).join('')}</ul>`);
+    }
     for (const f of ((crawl && crawl.failures) || []).filter((x) => !x.broken)) out.push(`<p>Could not check <a href="${esc(f.url)}">${esc(f.url)}</a>: ${esc(f.error)}. If this is a link on your site, it may be broken.</p>`);
   }
 
@@ -131,13 +143,35 @@ ${hist.map((h) => `<tr><th scope="row">${esc(h.date || 'unknown')}</th><td>${esc
     thirdPartyIssues.forEach((i) => out.push(issueCard(i, null, 3)));
   }
 
-  if (session && session.steps && session.steps.length) {
-    const done = session.steps.filter((s) => s.result);
+  if (session && ((session.steps && session.steps.length) || hasChecks)) {
+    const done = (session.steps || []).filter((s) => s.result);
     out.push(`<h2 id="confirmed">Confirmed by a person</h2>
-<p>These steps were tried by a person on ${esc(session.date || 'an earlier date')}. ${done.length} of ${session.steps.length} were completed. This is the only part of the report that records human testing.</p>
+<p>These were tried by a person on ${esc(session.date || 'an earlier date')}. This is the only part of the report that records human testing.</p>`);
+    if (session.steps && session.steps.length) out.push(`<h3>Steps tried</h3><p>${done.length} of ${session.steps.length} were completed.</p>
 <table><caption>Human testing results</caption><thead><tr><th scope="col">Step</th><th scope="col">Result</th><th scope="col">Notes</th></tr></thead><tbody>
 ${session.steps.map((s) => `<tr><th scope="row">${esc(s.title)}</th><td>${esc(RESULT_WORDS[s.result] || 'Not done yet')}</td><td>${esc(s.notes || '')}</td></tr>`).join('')}
 </tbody></table>`);
+    if (hasChecks) {
+      const sum = checkSummary(session, { seen: session.checksSeen });
+      const TYPE_NAMES = { contrast: 'Text that might be hard to read', link: 'Links that might only be told apart by colour', alt: 'Picture descriptions that might not match' };
+      const problems = session.checks.filter((c) => c.answer === 'no');
+      out.push(`<h3 id="element-checks">Single elements a person looked at</h3>
+<p>A person was shown ${sum.total} single element${sum.total === 1 ? '' : 's'} from the checked pages and asked one question about each. <strong>${sum.fine}</strong> ${sum.fine === 1 ? 'was' : 'were'} judged fine, <strong>${sum.problem}</strong> ${sum.problem === 1 ? 'was' : 'were'} judged a problem, <strong>${sum.unsure}</strong> could not be judged, and ${sum.notAnswered} ${sum.notAnswered === 1 ? 'has' : 'have'} not been answered yet.${sum.notAsked ? ` The check saw ${esc(sum.notAsked)} more item${sum.notAsked === 1 ? '' : 's'} that needed a person but did not ask about ${sum.notAsked === 1 ? 'it' : 'them'}, so ${sum.notAsked === 1 ? 'that one has' : 'those have'} not been reviewed.` : ''}</p>
+<p>An answer covers only the element the person was shown. It says nothing about similar elements elsewhere, and "fine" is a judgement from a picture, not a measurement.</p>
+<table><caption>Answers by kind of question</caption><thead><tr><th scope="col">Kind of question</th><th scope="col">Asked</th><th scope="col">Fine</th><th scope="col">Problem</th><th scope="col">Could not tell</th><th scope="col">Not answered yet</th></tr></thead><tbody>
+${Object.entries(sum.byType).map(([t, v]) => `<tr><th scope="row">${esc(TYPE_NAMES[t] || t)}</th><td>${v.total}</td><td>${v.fine}</td><td>${v.problem}</td><td>${v.unsure}</td><td>${v.notAnswered}</td></tr>`).join('')}
+</tbody></table>`);
+      if (problems.length) {
+        out.push(`<h3 id="confirmed-problems">Problems a person confirmed</h3>`);
+        problems.forEach((c, n) => {
+          const pics = checkPictures.get(c.id) || [];
+          const fake = { key: c.issueKey, title: TYPE_NAMES[c.type] || c.type, severity: 'Medium', method: 'needs-person', scope: 'page', pages: c.pages, evidence: [{ url: c.pages[0], selector: c.selector, html: c.html, note: `A person looked at this and answered "no" to: ${c.question}${c.notes ? ` Their note: ${c.notes}` : ''}` }], wcag: [] };
+          out.push(`<div class="card"><h4>${esc(TYPE_NAMES[c.type] || c.type)}</h4><p><strong>Question:</strong> ${esc(c.question)}</p><p>Answered: no.${c.notes ? ` Note: ${esc(c.notes)}` : ''}</p><p>Seen on ${c.pages.length} page${c.pages.length === 1 ? '' : 's'}, for example <a href="${esc(c.pages[0])}">${esc(c.pages[0])}</a>. <code>${esc(c.selector)}</code></p>
+${pics.map((pc) => `<figure><img src="${pc.uri}" alt="${esc(c.describe)}${pc.label && pc.label !== 'normal' ? ' Shown ' + esc(pc.label) + '.' : ''}"></figure>`).join('')}
+<details><summary>Ready to paste into a ticket</summary><pre>${esc(ticketText(fake))}</pre></details></div>`);
+        });
+      }
+    }
   }
 
   // ---- how the site looks and sounds to different people (reading and sight senses) ----

@@ -178,5 +178,10 @@ export function generateSession(results, { now = new Date() } = {}) {
       'Ask at least two people who use assistive technology every day to try it while you watch quietly. Pay them for their time.',
       'Write down where they got stuck. Do not help until they ask. Their experience matters more than any tool.'] });
 
-  return { version: 1, site, date: now.toISOString().slice(0, 10), steps };
+  // single-element questions captured during the audit (empty for older results)
+  const checks = (results.checks || []).filter((c) => c.files && c.files.length).map((c) => ({
+    id: c.id, type: c.type, question: c.question, describe: c.describe, issueKey: c.issueKey, selector: c.selector, html: c.html, text: c.text || '',
+    ...(c.alt != null ? { alt: c.alt } : {}), pages: c.pages, files: c.files, answer: null, notes: '',
+  }));
+  return { version: 2, site, date: now.toISOString().slice(0, 10), steps, checks, checksSeen: results.crawl && results.crawl.checks ? results.crawl.checks.candidates : null };
 }

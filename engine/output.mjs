@@ -106,6 +106,14 @@ export async function rebuildReport(outDir, { session = null } = {}) {
     }
     if (list.length) renders.set(p.url, list);
   }
+  // pictures for problems a person confirmed (first ten only, to keep the file small)
+  const checkPictures = new Map();
+  for (const c of (session && session.checks) || []) {
+    if (c.answer !== 'no' || checkPictures.size >= 10) continue;
+    const list = [];
+    for (const f of c.files || []) { try { list.push({ label: f.label, uri: 'data:image/jpeg;base64,' + (await fs.readFile(path.join(outDir, f.file))).toString('base64') }); } catch { /* missing picture, skip */ } }
+    if (list.length) checkPictures.set(c.id, list);
+  }
   const annotated = new Map();
   for (const p of r.pages) {
     const a = p.sight && p.sight.annotated;
@@ -113,6 +121,6 @@ export async function rebuildReport(outDir, { session = null } = {}) {
     const rd = async (f) => { try { return 'data:image/jpeg;base64,' + (await fs.readFile(path.join(outDir, f))).toString('base64'); } catch { return null; } };
     annotated.set(p.url, { picture: a.picture ? await rd(a.picture) : null, tab: a.tab ? await rd(a.tab.file) : null });
   }
-  await fs.writeFile(path.join(outDir, 'report.html'), renderHtmlReport({ results: r, comparison: r.comparison || null, session, shots, renders, annotated }));
+  await fs.writeFile(path.join(outDir, 'report.html'), renderHtmlReport({ results: r, comparison: r.comparison || null, session, shots, renders, annotated, checkPictures }));
   return r;
 }
