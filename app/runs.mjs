@@ -52,6 +52,7 @@ export function summaryFor(results, topThree) {
     site: (() => { try { return new URL(results.target).host; } catch { return results.target; } })(),
     pages: results.pages.length, issues: results.issues.length, thirdParty: results.thirdPartyIssues.length,
     cancelled: !!results.cancelled, comparison: results.comparison || null, history: Array.isArray(results.history) ? results.history : [], cms: results.cms || null, top,
+    checksAsked: (results.checks || []).length,
     hasReading: results.pages.some((p) => p.reading && p.reading.lines && p.reading.lines.length),
     sightPages: results.pages.filter((p) => p.sight).length,
     elapsedSeconds: (results.crawl && results.crawl.elapsedSeconds) ?? null,

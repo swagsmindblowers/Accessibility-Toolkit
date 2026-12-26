@@ -8,7 +8,7 @@ import { runAudit, TOOL_VERSION } from '../engine/index.mjs';
 import { writeResults, rebuildReport } from '../engine/output.mjs';
 import { topThree, compareRuns } from '../engine/plain.mjs';
 import { generateSession } from '../session/generate.mjs';
-import { saveSession, loadSession, setStep, progress, attachPhoto } from '../session/store.mjs';
+import { saveSession, loadSession, setStep, progress, attachPhoto, setCheck, checkSummary } from '../session/store.mjs';
 import { normaliseAddress } from './address.mjs';
 import os from 'node:os';
 import { createKeystore } from './keystore.mjs';
@@ -29,6 +29,8 @@ const SIGHT = { quick: 3, standard: 10, thorough: 25 };
 // how many pages get the listening and flashing pass, and how many recordings are listened to in all
 const HEARING = { quick: 2, standard: 6, thorough: 15 };
 const MEDIA = { quick: 1, standard: 3, thorough: 6 };
+// how many single-element questions (can you read this text? does this description match?) are saved for a person to answer
+const CHECKS = { quick: 10, standard: 30, thorough: 60 };
 
 // AI settings: everything except the key lives in a plain settings file; the key is encrypted by the operating system.
 // In the test run only, a fake encryptor stands in, because a virtual display has no key store.
@@ -111,7 +113,7 @@ ipcMain.handle('audit:start', async (e, { address, size, consent, useAi, aiConse
   log.add('run', `started, size ${size}${ai ? ', AI on' : ''}`);
   (async () => {
     try {
-      const results = await runAudit({ target: a.url, maxPages, sitemap: true, concurrency: 2, screenshots: true, senses: { reading: true, sight: SIGHT[size], hearing: HEARING[size], media: MEDIA[size] }, signal: ac.signal, ai }, send);
+      const results = await runAudit({ target: a.url, maxPages, sitemap: true, concurrency: 2, screenshots: true, senses: { reading: true, sight: SIGHT[size], hearing: HEARING[size], media: MEDIA[size], checks: CHECKS[size] }, signal: ac.signal, ai }, send);
       if (results.pages.length === 0) {
         await fs.rm(dir, { recursive: true, force: true });
         send({ type: 'finished', empty: true, message: results.cancelled ? 'The check was stopped before any page was checked.' : 'No pages could be checked. Please check the address and your internet connection.' });
@@ -273,11 +275,42 @@ ipcMain.handle('session:photo', async (e, { dir, id } = {}) => {
     });
   } catch (err) { return { ok: false, error: err.message }; }
 });
+
+// One-element questions. The list comes without pictures; each picture is fetched when its question is shown.
+ipcMain.handle('checks:get', async (e, dir) => {
+  guard(e);
+  const session = await loadSession(path.join(dirArg(runsRoot, dir), 'session.json'));
+  const checks = (session && session.checks) || [];
+  return { checks: checks.map(({ id, type, question, describe, pages, answer, notes, text, alt, selector }) => ({ id, type, question, describe, pages, answer, notes, text, alt, selector })), summary: checkSummary(session || {}, { seen: session && session.checksSeen }) };
+});
+ipcMain.handle('checks:picture', async (e, { dir, id } = {}) => {
+  guard(e);
+  const d = dirArg(runsRoot, dir);
+  const session = await loadSession(path.join(d, 'session.json'));
+  const c = ((session && session.checks) || []).find((x) => x.id === id);
+  if (!c) throw new Error('No such question.');
+  const out = [];
+  for (const f of c.files || []) {
+    const full = path.join(d, f.file);
+    if (!inside(d, full)) continue;   // a picture must be inside the results folder
+    try { out.push({ label: f.label, uri: 'data:image/jpeg;base64,' + (await fs.readFile(full)).toString('base64') }); } catch { /* missing picture */ }
+  }
+  return out;
+});
+ipcMain.handle('checks:set', async (e, { dir, id, answer, notes } = {}) => {
+  guard(e);
+  const file = path.join(dirArg(runsRoot, dir), 'session.json');
+  return inOrder(file, async () => {
+    const s = setCheck(await loadSession(file), id, { answer, notes });
+    await saveSession(file, s);
+    return { ok: true, summary: checkSummary(s, { seen: s.checksSeen }) };
+  });
+});
 ipcMain.handle('report:rebuild', async (e, dir) => {
   guard(e);
   const d = dirArg(runsRoot, dir);
   const session = await loadSession(path.join(d, 'session.json'));
-  const anyDone = session && session.steps.some((s) => s.result);
+  const anyDone = session && ((session.steps || []).some((s) => s.result) || (session.checks || []).some((c) => c.answer));
   await rebuildReport(d, { session: anyDone ? session : null });
   return { ok: true };
 });

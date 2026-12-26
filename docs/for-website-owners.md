@@ -78,6 +78,13 @@ The check works fully without this, and it is off unless you switch it on. If yo
 - Everything the AI says is marked "Judged by an AI model" and is an opinion for a person to confirm. It never changes the "things that matter most" list. A model can be wrong in both directions, so no AI findings does not mean no problems.
 - **Not yet verified:** the app has been tested against a stand-in for an AI provider, not a real one. Use **Test the connection** first, and judge the opinions for yourself until the tool has been scored on real runs.
 
+## Check problems one by one
+Some things a computer cannot decide, such as whether pale text on a photograph is readable, whether a link can be told apart from the words around it without colour, or whether a picture's description really says what the picture shows. Choose **Check problems one by one** on the results screen. The app shows one small picture from your website and asks one question about it: Yes, No, or "I can't tell". Your answers are saved as you go, and **Add my answers to the report** puts them in the report under "Confirmed by a person".
+
+- An answer covers only the picture you were shown. It does not say anything about the rest of your site, and "Yes, I can read it" is your judgement from a picture, not a measurement.
+- Only some items are asked about (10 for a Quick check, 30 for Standard, 60 for Thorough). The report says how many more were found but not asked, and that they have not been reviewed.
+- If you cannot judge a picture, for example because you use a screen reader, choose "I can't tell" and ask a sighted colleague to do it.
+
 ## Check it with a real person
 A computer cannot tell whether a page makes sense when read aloud, whether captions are right, or whether a form is easy to complete. Select **Check it with a real person** for a list of steps tailored to your website. Windows has a built-in screen reader called Narrator, and NVDA is free, so you can try this yourself. Your answers are saved as you go, and you can add them to the report. The report only claims something was checked by a person when you have done it.
 

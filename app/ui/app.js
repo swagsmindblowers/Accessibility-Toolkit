@@ -1,8 +1,8 @@
 // Screen logic. Plain JavaScript, no framework. Text is always set with textContent, never as HTML.
 'use strict';
 const $ = (id) => document.getElementById(id);
-const SCREENS = ['home', 'progress', 'results', 'session', 'hear', 'ai', 'consent', 'feedback', 'help'];
-const TITLES = { home: 'Check your website', progress: 'Checking your website', results: 'Your results', session: 'Check it with a real person', hear: 'Hear a page read aloud', ai: 'AI settings', consent: 'Before anything is sent', feedback: 'Send feedback', help: 'Help for testers' };
+const SCREENS = ['home', 'progress', 'results', 'session', 'hear', 'ai', 'consent', 'feedback', 'help', 'checks'];
+const TITLES = { home: 'Check your website', progress: 'Checking your website', results: 'Your results', session: 'Check it with a real person', hear: 'Hear a page read aloud', ai: 'AI settings', consent: 'Before anything is sent', feedback: 'Send feedback', help: 'Help for testers', checks: 'Check problems one by one' };
 const SEVERITY = { Critical: 'Fix first', High: 'Serious', Medium: 'Moderate', Low: 'Minor' };
 const RESULTS = [['worked', 'It worked'], ['did-not-work', 'It did not work'], ['could-not-do', 'I could not do it']];
 const ESTIMATES = {
@@ -179,6 +179,7 @@ function showResults(s, fresh) {
   heard.hidden = !bits.length;
   if (bits.length) heard.textContent = `The check also ${bits.join(', and ')}. Listening and flashing are estimates.`;
   $('open-hear').hidden = !s.hasReading;
+  $('open-checks').hidden = !s.checksAsked;
   const took = $('res-took');
   took.hidden = s.elapsedSeconds == null;
   if (s.elapsedSeconds != null) took.textContent = `The check took ${s.elapsedSeconds < 90 ? s.elapsedSeconds + ' seconds' : Math.round(s.elapsedSeconds / 60) + ' minutes'}${s.sightPages ? `, and looked more closely at ${s.sightPages} page${s.sightPages === 1 ? '' : 's'} (zoomed in, in different colours, and at the pictures)` : ''}.`;
@@ -342,6 +343,62 @@ $('ses-update').addEventListener('click', async () => {
   await window.a11y.rebuildReport(currentDir);
   $('ses-message').textContent = 'Done. Your answers are in the report under "Confirmed by a person". Open the full report from your results.';
 });
+
+// ---------- check problems one by one ----------
+let chk = { list: [], i: 0, summary: null };
+const chkLabel = () => `Question ${chk.i + 1} of ${chk.list.length}`;
+function chkProgressText() {
+  const s = chk.summary; if (!s) return '';
+  const done = s.fine + s.problem + s.unsure;
+  return `${done} of ${s.total} answered.${s.notAsked ? ` The check saw ${s.notAsked} more that it did not ask about.` : ''}`;
+}
+async function chkShow(i, speak = true) {
+  chk.i = Math.max(0, Math.min(chk.list.length - 1, i));
+  const c = chk.list[chk.i];
+  $('chk-q').textContent = c.question;
+  const box = $('chk-pics'); box.textContent = '';
+  $('chk-where').textContent = `${chkLabel()}. Seen on ${c.pages.length} page${c.pages.length === 1 ? '' : 's'}.`;
+  for (const r of ['yes', 'no', 'unsure']) $('chk-' + r).checked = c.answer === r;
+  $('chk-notes').value = c.notes || '';
+  $('chk-prev').disabled = chk.i === 0;
+  $('chk-next').textContent = chk.i === chk.list.length - 1 ? 'Finish' : 'Next';
+  $('chk-progress').textContent = chkProgressText();
+  const pics = await window.a11y.getCheckPicture({ dir: currentDir, id: c.id });
+  if (chk.list[chk.i] !== c) return;   // the person moved on while it loaded
+  for (const p of pics) box.append(el('figure', {}, p.label && p.label !== 'normal' ? el('figcaption', { text: `Shown ${p.label}` }) : '', el('img', { src: p.uri, alt: c.describe + (p.label && p.label !== 'normal' ? ` Shown ${p.label}.` : '') })));
+  if (speak) { $('chk-q').focus(); announce(`${chkLabel()}. ${c.question}`); }
+}
+async function openChecks() {
+  const data = await window.a11y.getChecks(currentDir);
+  chk = { list: data.checks, i: 0, summary: data.summary };
+  $('chk-message').textContent = '';
+  $('chk-empty').hidden = data.checks.length > 0;
+  $('chk-card').hidden = data.checks.length === 0;
+  show('checks');
+  if (data.checks.length) { const first = Math.max(0, data.checks.findIndex((c) => !c.answer)); await chkShow(first, false); $('h-checks').focus(); }
+}
+async function chkSave(patch) {
+  const c = chk.list[chk.i];
+  const r = await window.a11y.setCheck({ dir: currentDir, id: c.id, ...patch });
+  Object.assign(c, patch);
+  chk.summary = r.summary;
+  $('chk-progress').textContent = chkProgressText();
+  announce('Saved. ' + chkProgressText());
+}
+for (const r of ['yes', 'no', 'unsure']) $('chk-' + r).addEventListener('change', () => chkSave({ answer: r }));
+$('chk-notes').addEventListener('change', () => chkSave({ notes: $('chk-notes').value }));
+$('chk-prev').addEventListener('click', () => chkShow(chk.i - 1));
+$('chk-next').addEventListener('click', async () => {
+  if (chk.i === chk.list.length - 1) { $('chk-message').textContent = `That was the last question. ${chkProgressText()} Choose "Add my answers to the report" to put them in the report.`; announce($('chk-message').textContent); return; }
+  await chkShow(chk.i + 1);
+});
+$('chk-update').addEventListener('click', async () => {
+  $('chk-message').textContent = 'Updating the report';
+  await window.a11y.rebuildReport(currentDir);
+  $('chk-message').textContent = 'Done. Your answers are in the report under "Confirmed by a person". Open the full report from your results.';
+});
+$('chk-back').addEventListener('click', async () => showResults(await window.a11y.summary(currentDir)));
+$('open-checks').addEventListener('click', openChecks);
 
 // ---------- feedback ----------
 function currentScreen() { return (SCREENS.find((n) => !$('screen-' + n).hidden)) || 'home'; }

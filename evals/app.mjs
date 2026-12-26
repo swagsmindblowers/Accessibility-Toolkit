@@ -10,6 +10,9 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright-core';
 import { startMock } from './tools/mock-provider.mjs';
+import { runAudit } from '../engine/index.mjs';
+import { writeResults } from '../engine/output.mjs';
+import { generateSession } from '../session/generate.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'broken-site');
@@ -106,7 +109,7 @@ check('speech recognition works inside the app (worker, model and runtime are al
 
 // ---------- the page is locked down ----------
 check('the page has no access to Node', (await win.evaluate(() => [typeof require, typeof process, typeof module].join())) === 'undefined,undefined,undefined');
-check('the page can only ask for the named requests', (await win.evaluate(() => Object.keys(window.a11y).sort().join())) === 'aiGet,aiRemoveKey,aiSave,aiTest,attachPhoto,feedbackInfo,getSession,info,onEvent,openCsv,openFolder,openLink,openReport,readingPage,readingPages,rebuildReport,runs,saveFeedback,savePdf,setStep,startAudit,stopAudit,summary');
+check('the page can only ask for the named requests', (await win.evaluate(() => Object.keys(window.a11y).sort().join())) === 'aiGet,aiRemoveKey,aiSave,aiTest,attachPhoto,feedbackInfo,getCheckPicture,getChecks,getSession,info,onEvent,openCsv,openFolder,openLink,openReport,readingPage,readingPages,rebuildReport,runs,saveFeedback,savePdf,setCheck,setStep,startAudit,stopAudit,summary');
 check('a folder outside the results folder is refused', await win.evaluate(() => window.a11y.openFolder('/etc').then(() => false, () => true)));
 check('a non-web link is refused', (await win.evaluate(() => window.a11y.openLink('file:///etc/passwd'))).ok === false);
 
@@ -382,6 +385,69 @@ await axeCheck('hear with no voice');
 await win.click('#hear-back');
 await win.waitForFunction(() => !document.getElementById('screen-results').hidden);
 check('back goes to the results', (await visibleScreen()) === 'screen-results');
+
+// ---------- check problems one by one ----------
+{
+  const sessionFile = path.join(runDir, 'session.json');
+  const readSession = async () => JSON.parse(await fs.readFile(sessionFile, 'utf8'));
+  // The eval site's own pages hold few doubtful elements, so questions are made for real from two fixture pages
+  // (the engine photographs them) and placed in this run's folder, as an audit of those pages would have done.
+  const seedDir = await fs.mkdtemp(path.join(os.tmpdir(), 'a11y-seed-'));
+  const seedRes = await runAudit({ urls: [`${ADDRESS}checks-contrast.html`, `${ADDRESS}checks-second.html`], delay: 0, senses: { reading: false, sight: 0, checks: 10 }, noSandbox: true }, () => {});
+  await writeResults(seedDir, seedRes, {});
+  const seedSession = generateSession(seedRes);
+  await fs.cp(path.join(seedDir, 'checks'), path.join(runDir, 'checks'), { recursive: true });
+  const curSession = await readSession(); curSession.checks = seedSession.checks; curSession.checksSeen = seedSession.checksSeen; await fs.writeFile(sessionFile, JSON.stringify(curSession));
+  const curResults = JSON.parse(await fs.readFile(path.join(runDir, 'results.json'), 'utf8')); curResults.checks = seedSession.checks.map(({ answer, notes, ...c }) => c); await fs.writeFile(path.join(runDir, 'results.json'), JSON.stringify(curResults));
+  await win.evaluate(async (d) => showResults(await window.a11y.summary(d)), runDir);
+  check('the results screen offers "Check problems one by one" because the check saved questions', await win.locator('#open-checks').isVisible() && (await readSession()).checks.length > 0, String((await readSession()).checks.length));
+  await win.click('#open-checks');
+  await win.waitForFunction(() => !document.getElementById('screen-checks').hidden && document.querySelectorAll('#chk-pics img').length > 0);
+  check('the screen opens with its heading focused and the first question shown with a picture that has a text description', (await visibleScreen()) === 'screen-checks' && (await focusedId()) === 'h-checks' && (await win.locator('#chk-q').innerText()).length > 10 && await win.evaluate(() => [...document.querySelectorAll('#chk-pics img')].every((i) => i.alt.length > 10 && i.naturalWidth > 0)));
+  await axeCheck('check problems one by one');
+  for (const z of [2, 4]) { await zoom(z); await noSideways(`check problems one by one at ${z * 100}%`); }
+  await zoom(1);
+  const total = (await readSession()).checks.length;
+  const where = await win.locator('#chk-where').innerText();
+  check('it says which question this is and how many there are', new RegExp(`Question 1 of ${total}`).test(where), where);
+  // answer by keyboard only: focus the Yes/No radios and press Space
+  await win.focus('#chk-no'); await win.keyboard.press('Space');
+  await win.waitForFunction(() => /1 of \d+ answered/.test(document.getElementById('chk-progress').textContent));
+  await win.fill('#chk-notes', 'could not read the second word'); await win.focus('#chk-prev'); // change event fires when the box loses focus
+  await win.waitForTimeout(300);
+  await win.click('#chk-next');
+  await win.waitForFunction(() => /Question 2 of/.test(document.getElementById('chk-where').textContent) && document.querySelectorAll('#chk-pics img').length > 0);
+  check('Next moves to question 2 and puts focus on its text', (await focusedId()) === 'chk-q');
+  // quick changes of mind must not be lost
+  await win.check('#chk-yes'); await win.check('#chk-unsure'); await win.check('#chk-no'); await win.check('#chk-yes');
+  await win.waitForFunction(() => /2 of \d+ answered/.test(document.getElementById('chk-progress').textContent));
+  await win.waitForTimeout(400);
+  let ses = await readSession();
+  check('answers are saved: the first is "no" with its note, and rapid changes of mind end on the last choice', ses.checks[0].answer === 'no' && ses.checks[0].notes === 'could not read the second word' && ses.checks[1].answer === 'yes', JSON.stringify(ses.checks.slice(0, 2).map((c) => [c.answer, c.notes])));
+  if (total >= 3) {
+    await win.click('#chk-next');
+    await win.waitForFunction(() => /Question 3 of/.test(document.getElementById('chk-where').textContent));
+    await win.check('#chk-unsure');
+    await win.waitForTimeout(400);
+    ses = await readSession();
+    check('"I can\'t tell" is saved as unsure and is not counted as fine or a problem', ses.checks[2].answer === 'unsure');
+  }
+  await win.click('#chk-prev');
+  await win.waitForFunction(() => /Question 2 of/.test(document.getElementById('chk-where').textContent));
+  check('going back shows the saved answer', await win.isChecked('#chk-yes'));
+  await win.click('#chk-update');
+  await win.waitForFunction(() => document.getElementById('chk-message').textContent.startsWith('Done'));
+  const rep2 = await fs.readFile(path.join(runDir, 'report.html'), 'utf8');
+  check('the report now has the single-element section, counts and the confirmed problem', rep2.includes('Single elements a person looked at') && rep2.includes('Problems a person confirmed') && rep2.includes('could not read the second word'));
+  await win.click('#chk-back');
+  await win.waitForFunction(() => !document.getElementById('screen-results').hidden);
+  await win.click('#open-checks');
+  await win.waitForFunction(() => !document.getElementById('screen-checks').hidden);
+  await win.waitForFunction((t) => /Question \d+ of/.test(document.getElementById('chk-where').textContent), total);
+  check('opening it again carries on from the first question that has no answer', total < 4 ? true : /Question 4 of/.test(await win.locator('#chk-where').innerText()), await win.locator('#chk-where').innerText());
+  await win.click('#chk-back');
+  await win.waitForFunction(() => !document.getElementById('screen-results').hidden);
+}
 
 // ---------- human-testing session ----------
 await win.click('#start-session');

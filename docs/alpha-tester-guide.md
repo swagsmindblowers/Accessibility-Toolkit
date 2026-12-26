@@ -23,7 +23,7 @@ Please try these in order and write down anything that surprised you.
 3. When it finishes, read **The things that matter most**. Do you understand each one? Do you know what you would do about it?
 4. Choose **Open the full report**. Is the report easy to read? Is anything missing, wrong or confusing?
 5. Choose **Hear a page read aloud** and listen for a minute. Does it match what you expected a screen reader to say?
-6. Choose **Check it with a real person**. Try one of the steps. Were the instructions clear?
+6. Choose **Check problems one by one** and answer a few questions. Were the pictures and questions clear? Then choose **Check it with a real person**. Try one of the steps. Were the instructions clear?
 7. Press **Send feedback** at the bottom of any screen and tell us how it went.
 
 ## Things to watch for

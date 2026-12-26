@@ -124,6 +124,7 @@
       <li>When it finishes, read "The things that matter most". Do you understand each one, and what you would do about it?</li>
       <li>Open the full report. Is anything missing, wrong or confusing?</li>
       <li>Choose "Hear a page read aloud" and listen for a minute.</li>
+      <li>Choose "Check problems one by one" and answer a few questions about small pictures from your site.</li>
       <li>Choose "Check it with a real person" and try one step.</li>
       <li>Press "Send feedback" and tell us how it went.</li>
     </ol>
@@ -141,6 +142,29 @@
       <li>It only works in English.</li>
     </ul>
     <div class="actions"><button type="button" id="help-feedback" class="primary">Send feedback</button><button type="button" id="help-back">Back</button></div>
+  </section>
+
+  <section id="screen-checks" aria-labelledby="h-checks" hidden>
+    <h1 id="h-checks" tabindex="-1">Check problems one by one</h1>
+    <p>A computer cannot decide these. Each question shows one small picture from your website and asks one thing about it. Your answer covers only that picture, not the rest of the site. You can stop at any time and come back: your answers are saved as you go.</p>
+    <p id="chk-progress" class="hint" role="status"></p>
+    <div id="chk-empty" hidden><p>There are no questions for this check. Either nothing needed a person, or this check was made by an older version.</p></div>
+    <div id="chk-card" hidden>
+      <h2 id="chk-q" tabindex="-1"></h2>
+      <div id="chk-pics"></div>
+      <p id="chk-where" class="hint"></p>
+      <fieldset aria-describedby="chk-help">
+        <legend>Your answer</legend>
+        <p class="radio"><input type="radio" id="chk-yes" name="chk" value="yes"><label for="chk-yes">Yes</label></p>
+        <p class="radio"><input type="radio" id="chk-no" name="chk" value="no"><label for="chk-no">No</label></p>
+        <p class="radio"><input type="radio" id="chk-unsure" name="chk" value="unsure"><label for="chk-unsure">I can't tell</label></p>
+        <p id="chk-help" class="hint">If you cannot judge a picture, choose "I can't tell". Someone else can look at it.</p>
+      </fieldset>
+      <div class="field"><label for="chk-notes">What you noticed (optional)</label><textarea id="chk-notes" rows="2" maxlength="500"></textarea></div>
+      <div class="actions"><button type="button" id="chk-prev">Previous</button><button type="button" id="chk-next" class="primary">Next</button></div>
+    </div>
+    <p id="chk-message" class="hint" role="status"></p>
+    <div class="actions"><button type="button" id="chk-update">Add my answers to the report</button><button type="button" id="chk-back">Back to my results</button></div>
   </section>
 
   <section id="screen-progress" aria-labelledby="h-progress" hidden>
@@ -170,6 +194,7 @@
       <button type="button" id="open-csv">Open the list of problems as a spreadsheet</button>
       <button type="button" id="open-folder">Open the results folder</button>
       <button type="button" id="open-hear">Hear a page read aloud</button>
+      <button type="button" id="open-checks">Check problems one by one</button>
       <button type="button" id="start-session">Check it with a real person</button>
       <button type="button" id="again">Check another website</button>
     </div>
