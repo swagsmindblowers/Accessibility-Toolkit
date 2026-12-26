@@ -1,7 +1,7 @@
 // Results v2: say HOW each finding was made, how far to trust it, and where it shows up.
 import crypto from 'node:crypto';
 
-export const SCHEMA_VERSION = 5;   // 3 added per-page `reading` and `timing`; 4 adds per-page `hearing` (media inventory, speech, flashing); 5 adds `crawl.ai` and findings judged by an AI
+export const SCHEMA_VERSION = 6;   // 3 added per-page `reading` and `timing`; 4 adds per-page `hearing` (media inventory, speech, flashing); 5 adds `crawl.ai` and findings judged by an AI; 6 adds `checks` (one-element questions for a person) and `crawl.checks`
 
 // method: rule (a fixed test with a clear pass/fail) | heuristic (a measurement that can be wrong)
 //         | ai (judged by an AI model; added in a later milestone) | needs-person (only a human can decide)

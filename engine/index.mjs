@@ -25,6 +25,7 @@ import { playHook, refineCaptionFindings } from './senses/hearing.mjs';
 import { createAsr } from './senses/asr.mjs';
 import { createAiRunner } from './ai/run.mjs';
 import { annotatePage } from './senses/annotate.mjs';
+import { collectChecks, newRun, finishChecks } from './senses/checks.mjs';
 import { readFileSync } from 'node:fs';
 
 export const TOOL_VERSION = (() => { try { return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version; } catch { return 'unknown'; } })();
@@ -94,6 +95,8 @@ export async function runAudit(config, onEvent = () => {}) {
       try { ocr = await createOcr({ coreDir: config._ocrCoreDir }); ocrToClose = ocr; ocrState = 'on'; } catch (e) { ocrState = 'unavailable'; onEvent({ type: 'log', message: `  picture text reading is not available (${e.message})` }); }
     }
     // Optional AI judging. Off unless the owner switched it on AND agreed to what is sent; the runner enforces both.
+    // questions for a person, one element at a time (off unless senses.checks is a number above 0)
+    const checksRun = (config.senses?.checks ?? 0) > 0 ? newRun(config.senses.checks) : null;
     const aiRunner = createAiRunner(config.ai, { fetch: config._aiFetch });
     if (config.ai && config.ai.enabled && !aiRunner.enabled) onEvent({ type: 'log', message: '  AI checking is not available (no consent was given)' });
   const log = (m) => onEvent({ type: 'log', message: m });
@@ -340,6 +343,7 @@ export async function runAudit(config, onEvent = () => {}) {
       for (const f of custom.thirdParty) thirdParty.push({ source: 'custom', ...f });
       // pictures that show where the problems are (sampled pages only; a failure just means no picture)
       const annotated = sight && config.senses?.annotate !== false ? await Promise.race([annotatePage(page, [...violations, ...custom.findings, ...sensed.findings]), sleep(20000).then(() => null)]).catch(() => null) : null;
+      if (checksRun) await Promise.race([collectChecks(page, { site, run: checksRun, axeIncomplete: axe.incomplete, decidedContrast: sensed.decidedContrast || [], findings: [...violations, ...custom.findings, ...sensed.findings] }), sleep(25000)]).catch(() => {});
       const v = variants.get(entry.key);
       pages.push({
         _seq: entry.seq, _shot: shot, url: landed, requestedUrl: landed === url ? undefined : url, title: await page.title(),
@@ -390,6 +394,7 @@ export async function runAudit(config, onEvent = () => {}) {
   enrichPages(pages);
     const { issues, thirdPartyIssues } = aggregate(pages);
   const notScanned = queue.length;
+  const { checks, summary: checksSummary } = finishChecks(checksRun);
   const crawl = {
     mode: explicitUrls ? 'url-list' : 'crawl',
     maxPages: Number.isFinite(maxPages) ? maxPages : null,
@@ -403,6 +408,7 @@ export async function runAudit(config, onEvent = () => {}) {
     elapsedSeconds: Math.round((Date.now() - t0) / 1000), secondsPerPage: pages.length ? +(((Date.now() - t0) / 1000) / pages.length).toFixed(1) : null,
     // what the optional AI check did: nothing is recorded about page content, only counts, cost and why it stopped
     ai: aiRunner.summary(),
+    checks: checksSummary,
     // which senses ran: reading always; sight on this many pages; picture text reading on, off, or unavailable on this machine
     senses: { reading: config.senses?.reading !== false, sight: config.senses?.sight ?? 0, ocr: ocrState, picturesRead: ocr ? 40 - ocr.budget.left : 0,
       hearing: config.senses?.hearing ?? 0, asr: asrState, asrModel: asr ? asr.model : null, mediaListenedTo: asr ? mediaLimit - asr.budget.left : 0 },
@@ -412,7 +418,7 @@ export async function runAudit(config, onEvent = () => {}) {
   const cmsCounts = {};
   for (const p of pages) if (p.meta.cms) cmsCounts[p.meta.cms] = (cmsCounts[p.meta.cms] || 0) + 1;
   const cms = Object.entries(cmsCounts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-  return { schema: SCHEMA_VERSION, toolVersion: TOOL_VERSION, cms, target, started, cancelled: !!(signal && signal.aborted), crawl, pages, issues, thirdPartyIssues };
+  return { schema: SCHEMA_VERSION, toolVersion: TOOL_VERSION, cms, target, started, cancelled: !!(signal && signal.aborted), crawl, pages, issues, thirdPartyIssues, checks };
   } finally {
     if (ocrToClose) await ocrToClose.terminate().catch(() => {});
     if (asrToClose) await asrToClose.terminate().catch(() => {});

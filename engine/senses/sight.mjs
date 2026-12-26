@@ -296,6 +296,7 @@ export async function contrastOverImages(page, { site, targets, max = 30 }) {
   const { findings, thirdParty, emit } = makeEmitter(page.url());
   const meta = { checked: 0, passed: 0, failed: 0, undecided: 0, decidedFirstParty: 0 };
   const failed = [];
+  const decided = [];   // selectors whose contrast was measured (pass or fail), so nobody is asked about them
   for (const sel of targets.slice(0, max)) {
     let prep = null;
     try {
@@ -309,6 +310,7 @@ export async function contrastOverImages(page, { site, targets, max = 30 }) {
       meta.checked++;
       const need = prep.large ? 3 : 4.5;
       if (!prep.thirdParty) meta.decidedFirstParty++;
+      decided.push(sel);
       if (m.worst >= need) { meta.passed++; continue; }
       meta.failed++;
       failed.push({ prep, m, need });
@@ -324,7 +326,7 @@ export async function contrastOverImages(page, { site, targets, max = 30 }) {
   emit({ id: 'contrast-over-image', title: 'Text that is hard to read against a picture or gradient', severity: 'High', personas: ['low-vision', 'cognitive'], wcag: ['1.4.3'] },
     { first: mk(failed.filter((f) => !f.prep.thirdParty)), third: mk(failed.filter((f) => f.prep.thirdParty)) },
     (s) => `${s.count} piece${s.count === 1 ? '' : 's'} of text. The background behind the text was measured from the pixels. This is an estimate, because pictures and gradients can change.`);
-  return { findings, thirdParty, meta };
+  return { findings, thirdParty, meta, decided };
 }
 
 // ---- text inside pictures (sampled pages) ----

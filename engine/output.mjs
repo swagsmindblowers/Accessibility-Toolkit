@@ -59,12 +59,24 @@ export async function writeResults(outDir, r, opts = {}) {
     p.sight.annotated = rec;
     if (annotatedUris.size < 3) annotatedUris.set(p.url, { picture: a.picture ? 'data:image/jpeg;base64,' + a.picture.toString('base64') : null, tab: a.tab ? 'data:image/jpeg;base64,' + a.tab.bytes.toString('base64') : null });
   }
+  // pictures of single elements for the one-at-a-time questions
+  for (const c of r.checks || []) {
+    if (!c._files) continue;
+    await fs.mkdir(path.join(outDir, 'checks'), { recursive: true });
+    c.files = [];
+    for (const f of c._files) {
+      const file = `checks/${c.id}-${f.suffix}.jpg`;
+      await fs.writeFile(path.join(outDir, file), f.bytes);
+      c.files.push({ file, label: f.label });
+    }
+  }
   const shotUris = new Map(r.pages.filter((p) => p._shot).map((p) => [p.url, 'data:image/jpeg;base64,' + p._shot.toString('base64')]));
   await fs.writeFile(path.join(outDir, 'results.json'), JSON.stringify({
     schema: r.schema, toolVersion: r.toolVersion, cms: r.cms, target: r.target, started: r.started, cancelled: !!r.cancelled,
     consent: opts.consent || null, comparison: opts.comparison || null, history: opts.history || null, crawl: r.crawl,
     pages: r.pages.map(({ _shot, _renders, _drafts, _annotated, ...rest }) => rest),
     issues: serial(r.issues), thirdPartyIssues: serial(r.thirdPartyIssues),
+    checks: (r.checks || []).map(({ _files, sig, ...rest }) => rest),
   }, null, 2));
   await fs.writeFile(path.join(outDir, 'issues.csv'), issuesToCsv(r.issues));
   await fs.writeFile(path.join(outDir, 'report.md'), renderReport({

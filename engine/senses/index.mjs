@@ -67,7 +67,7 @@ export async function runSenses(page, { config = {}, site, sight = false, axeInc
       const targets = contrastTargetsFrom(axeIncomplete);
       if (targets.length) {
         const c = await contrastOverImages(page, { site, targets });
-        out.findings.push(...c.findings); out.thirdParty.push(...c.thirdParty); out.contrast = c.meta;
+        out.findings.push(...c.findings); out.thirdParty.push(...c.thirdParty); out.contrast = c.meta; out.decidedContrast = c.decided || [];
       }
     } catch { /* ignore */ }
     try { const c = await targetSizeCheck(page, { site }); out.findings.push(...c.findings); out.thirdParty.push(...c.thirdParty); } catch { /* ignore */ }

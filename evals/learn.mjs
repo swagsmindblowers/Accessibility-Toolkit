@@ -9,6 +9,7 @@ import { renderHtmlReport } from '../report/html.mjs';
 import { buildHistory, summaryFor } from '../app/runs.mjs';
 import { topThree } from '../engine/plain.mjs';
 import { chooseTargets, annotatePage } from '../engine/senses/annotate.mjs';
+import { collectChecks, newRun, finishChecks, questionFor, signature } from '../engine/senses/checks.mjs';
 import { writeResults } from '../engine/output.mjs';
 import AxeBuilder from '@axe-core/playwright';
 import { chromium } from 'playwright-core';
@@ -147,6 +148,66 @@ const check = (name, ok, extra = '') => { total++; if (!ok) { fails++; console.l
   await rebuildReport(dir, {});
   check('report: rebuilding from disk keeps the pictures and the section', /id="where"/.test(await fs.readFile(path.join(dir, 'report.html'), 'utf8')) && /data:image\/jpeg;base64/.test(await fs.readFile(path.join(dir, 'report.html'), 'utf8')));
   site.close();
+}
+
+// G. one-element questions: capture during the audit
+{
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), 'broken-site');
+  const site = http.createServer(async (req, res) => { const p = req.url.split('?')[0]; try { const b = await fs.readFile(path.join(root, p)); res.writeHead(200, { 'content-type': p.endsWith('.png') ? 'image/png' : 'text/html' }); res.end(b); } catch { res.writeHead(404); res.end('no'); } });
+  await new Promise((r) => site.listen(0, r));
+  const O = `http://localhost:${site.address().port}`;
+  const urls = [`${O}/checks-contrast.html`, `${O}/checks-second.html`, `${O}/checks-third.html`];
+  const go = (n) => runAudit({ urls, delay: 0, senses: { reading: false, sight: 0, checks: n }, noSandbox: !!process.env.A11Y_NO_SANDBOX }, () => {});
+  const off = await go(0);
+  check('checks: off by default (no questions, no pictures, summary is null)', off.checks.length === 0 && off.crawl.checks === null && off.schema === 6);
+  const on = await go(20);
+  const by = (sel) => on.checks.find((c) => c.selector === sel);
+  check('checks: pale text on a gradient becomes a contrast question', !!by('#pale') && by('#pale').type === 'contrast' && by('#pale').question === 'Can you read this text comfortably?');
+  check('checks: clear dark text on white is not asked about', !by('#clear'));
+  check('checks: a link told apart only by colour becomes a link question with two pictures, normal and grey', !!by('#colour-only') && by('#colour-only').type === 'link' && by('#colour-only')._files.length === 2 && /grey picture/.test(by('#colour-only').question));
+  check('checks: pictures with descriptions are asked about, with the description in the question; a tiny one is not', !!by('#wrong') && !!by('#right') && /A smiling dog/.test(by('#wrong').question) && by('#wrong').alt === 'A smiling dog on a beach' && !by('#tiny'));
+  check('checks: the same element on two pages is one question listing both pages', by('#pale').pages.length === 2 && on.checks.filter((c) => c.selector === '#pale').length === 1);
+  check('checks: text inside a third-party widget is never asked about, and is counted', !by('#tp') && on.crawl.checks.skippedThirdParty >= 1, JSON.stringify(on.crawl.checks));
+  check('checks: every question has stable ids, a type, an issue key and a text description for its picture', on.checks.every((c, i) => c.id === `c${String(i + 1).padStart(3, '0')}` && ['contrast', 'link', 'alt'].includes(c.type) && c.issueKey && c.describe && c._files.length >= 1));
+  check('checks: the summary says how many were seen and how many asked', on.crawl.checks.asked === on.checks.length && on.crawl.checks.candidates >= on.checks.length && on.crawl.checks.cap === 20);
+  const two = await go(2);
+  check('checks: the cap is honoured exactly, and the summary shows more were seen than asked', two.checks.length === 2 && two.crawl.checks.asked === 2 && two.crawl.checks.candidates > 2);
+
+  // pictures are real, small and not blank
+  const bl = await (async () => { for (const o of [{ channel: 'chrome' }, { channel: 'msedge' }, {}]) { try { return await chromium.launch({ args: process.env.A11Y_NO_SANDBOX ? ['--no-sandbox', '--disable-dev-shm-usage'] : [], ...o }); } catch { /* next */ } } return null; })();
+  const ctx = await bl.newContext({ viewport: { width: 1280, height: 800 } });
+  const dec = await ctx.newPage();
+  await dec.setContent('<canvas id="c"></canvas>');
+  const look = (bytes) => dec.evaluate(async (b64) => { const im = new Image(); im.src = 'data:image/jpeg;base64,' + b64; await im.decode(); const c = document.getElementById('c'); c.width = im.width; c.height = im.height; const x = c.getContext('2d'); x.drawImage(im, 0, 0); const d = x.getImageData(0, 0, im.width, im.height).data; let mn = 255, mx = 0; for (let i = 0; i < d.length; i += 4) { const v = (d[i] + d[i + 1] + d[i + 2]) / 3; if (v < mn) mn = v; if (v > mx) mx = v; } return { w: im.width, h: im.height, range: mx - mn }; }, bytes.toString('base64'));
+  const dims = [];
+  for (const c of on.checks) for (const f of c._files) dims.push(await look(f.bytes));
+  check('checks: every picture is a JPEG no bigger than 600 by 300', on.checks.every((c) => c._files.every((f) => f.bytes[0] === 0xff && f.bytes[1] === 0xd8)) && dims.every((d) => d.w <= 600 && d.h <= 300 && d.w >= 8), JSON.stringify(dims.slice(0, 3)));
+  const lc = by('#colour-only')._files;
+  const lcA = await look(lc[0].bytes), lcB = await look(lc[1].bytes);
+  check('checks: the link pictures show the sentence around the link and are not blank; the grey one really has less colour (smaller range is not required, but it must differ)', lcA.w >= 150 && lcA.range > 60 && !lc[0].bytes.equals(lc[1].bytes), JSON.stringify([lcA, lcB]));
+  const paleLook = await look(by('#pale')._files[0].bytes);
+  check('checks: the pale text picture is faint but not blank (it has some range)', paleLook.range > 5 && paleLook.range < 120, JSON.stringify(paleLook));
+
+  // safe failure and page state
+  const pg = await ctx.newPage();
+  await pg.goto(`${O}/checks-contrast.html`);
+  const run = newRun(5);
+  await collectChecks(pg, { site: 'localhost', run, axeIncomplete: [{ id: 'color-contrast', nodes: [{ target: ['#does-not-exist'] }, { target: ['#a', '#b'] }, { target: ['#pale'] }] }] });
+  check('checks: an element that is not there, or a nested-frame target, is skipped without an error; the real one is still asked', [...run.byKey.values()].filter((c) => c.type === 'contrast').map((c) => c.selector).join() === '#pale');
+  const state = await pg.evaluate(() => ({ filter: document.documentElement.style.filter, tagged: document.querySelectorAll('[data-a11y-chk]').length, w: innerWidth, h: innerHeight }));
+  check('checks: the page is put back as it was (no filter, no marks, same size)', state.filter === '' && state.tagged === 0 && state.w === 1280 && state.h === 800, JSON.stringify(state));
+  const broken = newRun(5); await pg.close();
+  await collectChecks(pg, { site: 'localhost', run: broken, axeIncomplete: [] });
+  check('checks: a closed page just gives no questions, never an exception', broken.byKey.size === 0);
+  check('checks: signature is stable for the same element and different for another', signature('alt', '#a', '<img>') === signature('alt', '#a', '<img>') && signature('alt', '#a', '<img>') !== signature('alt', '#b', '<img>'));
+  check('checks: wording is plain, names the link or description, and has no em dash', on.checks.every((c) => !/\u2014/.test(c.question + c.describe)) && /"guide to getting advice"/.test(by('#colour-only').question));
+
+  // saved files and results.json
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'a11y-chk-'));
+  await writeResults(dir, on, {});
+  const saved = JSON.parse(await fs.readFile(path.join(dir, 'results.json'), 'utf8'));
+  check('checks: pictures are saved under checks/ and results.json names them without containing picture bytes', saved.checks.length === on.checks.length && saved.checks.every((c) => c.files.length >= 1 && !('_files' in c) && !('sig' in c)) && (await Promise.all(saved.checks.flatMap((c) => c.files.map((f) => fs.access(path.join(dir, f.file)).then(() => true, () => false))))).every(Boolean) && !/"bytes"/.test(JSON.stringify(saved)));
+  await bl.close(); site.close();
 }
 
 console.log(`Eval (competitor learnings): ${total - fails} of ${total} checks passed.`);
