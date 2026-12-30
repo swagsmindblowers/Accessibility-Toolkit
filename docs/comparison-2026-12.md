@@ -41,7 +41,7 @@ Pages that answered with an error were excluded for every tool.
 5. **WAVE's counts can be inflated by things a site owner cannot act on.** On the Derbyshire pages WAVE reports 213 "missing label" elements and 30 "empty button" elements. I looked at one page: 5 of 7 missing-label items are
    hidden inputs from Google Translate's own widget, and the "empty button" is a submit button with no text, which browsers label "Submit" by default. The toolkit and axe-core did not report these. WAVE also gives 210 "accesskey" alerts
    and 88 "redundant title" alerts on those 30 pages, which are mostly noise for an owner.
-6. **Speed.** Per page: axe-core alone and WAVE took about 1 to 2.5 seconds; the toolkit took 2.5 to 7 seconds (up to 11 on one demo site) because it also reads the page, takes pictures of 3 pages, and checks more. All were polite on remote sites.
+6. **Speed.** Per page, on the planted pages and the Derbyshire pages (the cleanest timings): axe-core alone and WAVE took about 1 to 3 seconds; the toolkit took 2.5 to 6.6 seconds, because it also reads the page, takes pictures of 3 pages, and checks more. All were polite on remote sites. The "per page" figures printed in the tables for the W3C and Mars sets are overstated, because each time also includes the pages that answered 404 and were then excluded.
    The toolkit is slower and does more. I did not measure what part of the time each extra costs.
 
 ## What I found when I read a sample of the toolkit-only findings
