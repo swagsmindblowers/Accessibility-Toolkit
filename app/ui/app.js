@@ -51,6 +51,7 @@ function el(tag, props = {}, ...kids) {
 
 // ---------- home ----------
 function updateEstimate() { $('estimate').textContent = ESTIMATES[document.querySelector('input[name=size]:checked').value]; }
+for (const r of document.querySelectorAll('input[name=size]')) r.addEventListener('change', updateEstimate);
 
 async function loadRuns() {
   const runs = await window.a11y.runs();
