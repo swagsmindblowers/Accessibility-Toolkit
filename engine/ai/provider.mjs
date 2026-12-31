@@ -6,6 +6,7 @@
 import { validate } from './schema.mjs';
 import { openAiCompatible } from './openai-compatible.mjs';
 import { anthropicAdapter } from './anthropic.mjs';
+import { isLoopbackHost, hostOf } from './services.mjs';
 
 export const REASONS = ['no-key', 'bad-key', 'rate-limited', 'server-error', 'timeout', 'malformed', 'too-large', 'refused', 'unreachable', 'not-configured'];
 
@@ -23,7 +24,7 @@ export const REASON_TEXT = {
   'not-configured': 'AI checking is not set up.',
 };
 
-export const KINDS = ['openai-compatible', 'anthropic', 'custom'];
+export const KINDS = ['openai-compatible', 'anthropic', 'custom', 'ollama'];
 const DEFAULTS = { timeoutMs: 45000, maxReplyBytes: 200000, maxRetryWaitMs: 5000 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -43,10 +44,15 @@ export function extractJson(text) {
 
 export function createProvider(settings = {}, hooks = {}) {
   const s = { ...DEFAULTS, ...settings };
+  // A local model runs on this computer and never gets a key: the key is dropped here, whatever was passed in.
+  // It also only ever talks to this computer; any other address is refused.
+  const local = s.kind === 'ollama';
+  if (local) { s.apiKey = undefined; s.keyOptional = true; }
   const keyOk = !!(s.apiKey && String(s.apiKey).trim()) || s.keyOptional;
   let adapter;
   if (s.kind === 'anthropic') adapter = anthropicAdapter(s, hooks);
   else if (s.kind === 'openai-compatible' || s.kind === 'custom') adapter = openAiCompatible(s, hooks);
+  else if (local && isLoopbackHost(hostOf(s.baseUrl))) adapter = openAiCompatible(s, hooks);
 
   return {
     kind: s.kind, model: s.model,

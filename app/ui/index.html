@@ -36,8 +36,8 @@
         <p id="consent-error" class="error" hidden></p>
       </div>
       <div class="field">
-        <p class="check"><input type="checkbox" id="use-ai" aria-describedby="use-ai-hint ai-error"><label for="use-ai">Also ask an AI model to judge some pictures and wording (optional)</label></p>
-        <p id="use-ai-hint" class="hint">Off unless you tick it. If you do, small pictures and short pieces of text from your pages are sent to the AI provider you choose, and it costs money on your account with them. You will be shown exactly what is sent before anything leaves your computer. <button type="button" id="open-ai">AI settings</button></p>
+        <p class="check"><input type="checkbox" id="use-ai" aria-describedby="use-ai-hint ai-error"><label for="use-ai">Also ask an AI model to give a second opinion on some pictures and wording (optional)</label></p>
+        <p id="use-ai-hint" class="hint"><span id="use-ai-now"></span>Off unless you tick it. In the AI settings you choose where the AI runs: on this computer, where nothing leaves it, or an online service, where pictures and short pieces of text from your pages are sent to the company you choose and it costs money on your account. You will be shown exactly what happens before anything starts. <button type="button" id="open-ai">AI settings</button></p>
         <p id="ai-error" class="error" hidden></p>
       </div>
       <p id="form-error" class="error" hidden></p>
@@ -58,24 +58,80 @@
 
   <section id="screen-ai" aria-labelledby="h-ai" hidden>
     <h1 id="h-ai" tabindex="-1">AI settings (optional)</h1>
-    <p>The check works fully without AI. If you want an AI model to give a second opinion on picture descriptions, colour-only meaning, hard-to-follow wording and keyboard focus, enter the details of an AI provider you have an account with. You pay them directly. Its opinions are always marked "please confirm".</p>
-    <p class="note" role="note">Not yet verified: this app has been tested against a stand-in, not against a real provider. Use "Test the connection" first, and treat what the AI says with care.</p>
+    <p>The check works fully without AI. If you want an AI model to give a second opinion on picture descriptions, colour-only meaning, hard-to-follow wording and keyboard focus, choose where it should run. Its opinions are always marked "please confirm".</p>
+    <p class="note" role="note">Not yet verified: this has been tested against stand-ins, not against every real service. Use "Test it" first, and treat what the AI says with care.</p>
     <form id="ai-form" novalidate>
-      <div class="field"><label for="ai-kind">Provider type</label>
-        <select id="ai-kind"><option value="anthropic">Anthropic (Claude)</option><option value="openai-compatible">OpenAI or any OpenAI-style service (including local ones)</option><option value="custom">Other, with my own address and key header</option></select></div>
-      <div class="field"><label for="ai-url">Address of the service (leave empty for the provider's usual address)</label>
-        <input id="ai-url" type="text" inputmode="url" spellcheck="false" aria-describedby="ai-url-error"><p id="ai-url-error" class="error" hidden></p></div>
-      <div class="field"><label for="ai-model">Model name</label><p id="ai-model-hint" class="hint">Copy it from your provider's list of models.</p>
-        <input id="ai-model" type="text" spellcheck="false" aria-describedby="ai-model-hint ai-model-error"><p id="ai-model-error" class="error" hidden></p></div>
-      <div class="field"><label for="ai-key">Your key</label><p id="ai-key-hint" class="hint"></p>
-        <input id="ai-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="ai-key-hint"></div>
-      <div class="field"><label for="ai-in">Price per million words-worth of input (tokens), in your provider's money</label><input id="ai-in" type="text" inputmode="decimal"></div>
-      <div class="field"><label for="ai-out">Price per million tokens of output</label><input id="ai-out" type="text" inputmode="decimal"></div>
-      <div class="field"><label for="ai-cap">Most you are willing to spend on one check</label><p id="ai-cap-hint" class="hint">The check stops asking the AI when this estimate is reached. Prices are what you type, so this is only as good as those numbers.</p><input id="ai-cap" type="text" inputmode="decimal" aria-describedby="ai-cap-hint"></div>
+      <fieldset aria-describedby="ai-where-error">
+        <legend>Where should the AI run?</legend>
+        <p class="radio"><input type="radio" id="ai-where-local" name="aiwhere" value="local" aria-describedby="ai-where-local-note"><label for="ai-where-local"><strong>On this computer</strong> (recommended)</label></p>
+        <p id="ai-where-local-note" class="hint">Safer for private pages: pictures and text from your pages stay on this computer. No key and no payment is needed. This does not give better answers than an online service, and a computer without a powerful graphics card can be slow.</p>
+        <p class="radio"><input type="radio" id="ai-where-online" name="aiwhere" value="online" aria-describedby="ai-where-online-note"><label for="ai-where-online"><strong>An online AI service</strong></label></p>
+        <p id="ai-where-online-note" class="hint">Pictures and short pieces of text from your pages are sent over the internet to the company you choose. You need an account and a key, and it costs money on your account.</p>
+        <p id="ai-where-error" class="error" hidden></p>
+      </fieldset>
+
+      <div id="ai-local" hidden>
+        <h2 id="h-ai-local">AI on this computer</h2>
+        <p>This uses a free program called Ollama, which runs the AI model on this computer. The app only talks to it on this computer.</p>
+        <p id="ai-local-status" role="status">Looking for Ollama</p>
+        <div id="ai-local-install" hidden>
+          <h3>Install Ollama first</h3>
+          <ol>
+            <li>Open the Ollama download page and download the Windows installer. It is a normal installer from ollama.com.</li>
+            <li>Run it. When it has finished, Ollama starts by itself and sits in the corner of your screen.</li>
+            <li>Come back here and choose "Check again".</li>
+          </ol>
+          <div class="actions"><button type="button" id="ai-ollama-open">Open the Ollama download page</button><button type="button" id="ai-ollama-recheck">Check again</button></div>
+        </div>
+        <div id="ai-local-ready" hidden>
+          <fieldset id="ai-local-have">
+            <legend>Models already on this computer that can read pictures</legend>
+            <div id="ai-local-have-list"></div>
+            <p id="ai-local-hidden" class="hint" hidden></p>
+          </fieldset>
+          <h3 id="h-ai-download">Download a model</h3>
+          <p id="ai-computer" class="hint"></p>
+          <ul id="ai-recommended" class="plain-list"></ul>
+          <div id="ai-pull" hidden>
+            <p id="ai-pull-label"></p>
+            <progress id="ai-pull-bar" max="100" value="0" aria-labelledby="ai-pull-label"></progress>
+            <p id="ai-pull-text" class="hint"></p>
+            <button type="button" id="ai-pull-cancel">Cancel the download</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="ai-online" hidden>
+        <h2 id="h-ai-online">An online AI service</h2>
+        <div class="field"><label for="ai-service">Which service?</label>
+          <select id="ai-service" aria-describedby="ai-service-error"></select><p id="ai-service-error" class="error" hidden></p></div>
+        <div class="field"><label for="ai-key">Your key</label><p id="ai-key-hint" class="hint"></p>
+          <input id="ai-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="ai-key-hint">
+          <p><button type="button" id="ai-key-where">Where do I get a key?</button></p></div>
+        <div class="field"><p><button type="button" id="ai-load-models">Load the list of models</button></p>
+          <p id="ai-models-status" class="hint" role="status"></p></div>
+        <div class="field" id="ai-model-pick"><label for="ai-model-select">Model</label><select id="ai-model-select"></select></div>
+        <div class="field"><p class="check"><input type="checkbox" id="ai-model-typed"><label for="ai-model-typed">I will type the model name myself</label></p>
+          <label for="ai-model" id="ai-model-label" hidden>Model name</label>
+          <input id="ai-model" type="text" spellcheck="false" aria-describedby="ai-model-hint ai-model-error" hidden>
+          <p id="ai-model-hint" class="hint" hidden>Copy the name from your service's list of models.</p>
+          <p id="ai-model-error" class="error" hidden></p></div>
+        <details id="ai-advanced">
+          <summary>Advanced</summary>
+          <div class="field"><label for="ai-url">Address of the service</label><p id="ai-url-hint" class="hint">Filled in for you. Only change this if your service gave you a different address.</p>
+            <input id="ai-url" type="text" inputmode="url" spellcheck="false" aria-describedby="ai-url-hint ai-url-error"><p id="ai-url-error" class="error" hidden></p></div>
+          <p class="hint">A key saved for one service or address is never used for another. If you change the address, you need to paste the key again.</p>
+          <div class="field"><label for="ai-in">What the service charges for reading, per million tokens (optional)</label><input id="ai-in" type="text" inputmode="decimal" aria-describedby="ai-prices-hint"></div>
+          <div class="field"><label for="ai-out">What the service charges for writing, per million tokens (optional)</label><input id="ai-out" type="text" inputmode="decimal" aria-describedby="ai-prices-hint"></div>
+          <p id="ai-prices-hint" class="hint">Use your service's price page, in your own currency. If you leave these empty, the check cannot count money, so the spending limit below does nothing. It is then limited by the number of requests instead: 10 for a Quick check, 30 for Standard and 80 for Thorough.</p>
+          <div class="field"><label for="ai-cap">Most you want to spend on one check (only works if you entered prices)</label><input id="ai-cap" type="text" inputmode="decimal"></div>
+        </details>
+      </div>
+
       <p id="ai-message" class="hint" role="status"></p>
       <div class="actions">
         <button type="submit" class="primary">Save</button>
-        <button type="button" id="ai-test">Test the connection</button>
+        <button type="button" id="ai-test">Test it</button>
         <button type="button" id="ai-remove">Remove my saved key</button>
         <button type="button" id="ai-back">Back</button>
       </div>
@@ -83,10 +139,11 @@
   </section>
 
   <section id="screen-consent" aria-labelledby="h-consent" hidden>
-    <h1 id="h-consent" tabindex="-1">Before anything is sent to an AI provider</h1>
+    <h1 id="h-consent" tabindex="-1">Before the AI looks at your pages</h1>
     <p id="consent-who"></p>
-    <h2>What would be sent</h2><ul id="consent-sends" class="plain-list"></ul>
-    <h2>What would not be sent</h2><ul id="consent-not" class="plain-list"></ul>
+    <h2>What the AI would see</h2><ul id="consent-sends" class="plain-list"></ul>
+    <p id="consent-to"></p>
+    <h2>What it would not see</h2><ul id="consent-not" class="plain-list"></ul>
     <p id="consent-cost"></p>
     <div class="actions">
       <button type="button" id="consent-yes" class="primary">I agree, start the check</button>

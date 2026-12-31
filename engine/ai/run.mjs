@@ -13,7 +13,8 @@ export function createAiRunner(ai, hooks = {}) {
   }
   const settings = ai.settings;
   const provider = hooks.provider || createProvider(settings, hooks);
-  const budget = new Budget(ai.cap ?? 0.5, settings.prices || {});
+  const costKnown = settings.costKnown !== false && !!(settings.prices && (settings.prices.inputPerM > 0 || settings.prices.outputPerM > 0 || settings.local));
+  const budget = new Budget(ai.cap ?? null, settings.prices || {}, costKnown);
   const cache = hooks.cache || createCache(ai.cacheDir);
   const maxCalls = ai.maxCalls ?? 10;
   state.state = 'on';
@@ -41,8 +42,8 @@ export function createAiRunner(ai, hooks = {}) {
     },
     summary() {
       return {
-        state: state.state, provider: settings.kind, model: settings.model, calls: state.calls, cached: state.cached, skipped: state.skipped,
-        cost: Math.round(budget.spent * 10000) / 10000, cap: ai.cap ?? 0.5, maxCalls, failures: state.failures, stoppedBecause: state.stoppedBecause,
+        state: state.state, provider: settings.kind, service: settings.service || null, where: settings.local ? 'local' : 'online', model: settings.model, calls: state.calls, cached: state.cached, skipped: state.skipped,
+        cost: costKnown ? Math.round(budget.spent * 10000) / 10000 : null, costKnown, cap: costKnown && !settings.local ? (ai.cap ?? null) : null, maxCalls, failures: state.failures, stoppedBecause: state.stoppedBecause,
         stoppedText: state.stoppedBecause ? (REASON_TEXT[state.stoppedBecause] || ({ 'cost-cap': 'The cost limit you set was reached.', 'call-limit': 'The limit on the number of checks was reached.', consent: 'No consent was given.' }[state.stoppedBecause]) || 'AI checking stopped because of repeated problems.') : null,
         costIsEstimate: true,
       };

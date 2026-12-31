@@ -13,15 +13,22 @@ import { normaliseAddress } from './address.mjs';
 import os from 'node:os';
 import { createKeystore } from './keystore.mjs';
 import { createLog, buildFeedback, runNumbers, MOODS } from './feedback.mjs';
-import { createProvider, REASON_TEXT, KINDS } from '../engine/ai/provider.mjs';
-import { describeConsent, safeHost } from '../engine/ai/consent.mjs';
+import { createProvider, REASON_TEXT } from '../engine/ai/provider.mjs';
+import { describeConsent } from '../engine/ai/consent.mjs';
 import { estimateCost, estimateTokens } from '../engine/ai/cost.mjs';
+import { SERVICES, keyId } from '../engine/ai/services.mjs';
+import { normaliseSaved, validateChoice, effectiveSettings } from '../engine/ai/setup.mjs';
+import { listOnlineModels } from '../engine/ai/models.mjs';
+import { ollamaStatus, localModels, modelSizes, pullModel, PULL_TEXT, RECOMMENDED, LOCAL_URL, INSTALL_URL } from '../engine/ai/ollama.mjs';
+import { selfCheck, selfCheckText } from '../engine/ai/selfcheck.mjs';
 import { runFolderName, inside, listRuns, previousRun, summaryFor, buildHistory } from './runs.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const uiDir = path.join(here, 'ui');
 const TEST = process.env.A11Y_APP_TEST === '1';
 if (TEST || process.env.A11Y_NO_SANDBOX) app.commandLine.appendSwitch('no-sandbox');
+// the app's own test run keeps its settings and keys in a folder of its own, so it never reads or changes a real person's
+if (TEST && process.env.A11Y_TEST_USERDATA) app.setPath('userData', process.env.A11Y_TEST_USERDATA);
 const runsRoot = TEST && process.env.A11Y_RUNS_DIR ? process.env.A11Y_RUNS_DIR : path.join(app.getPath('documents'), 'Accessibility Checks');
 const SIZES = { quick: 10, standard: 50, thorough: 150 };
 // how many pages also get the heavier visual pass (zoom, colours, contrast over pictures, picture text)
@@ -36,11 +43,19 @@ const CHECKS = { quick: 10, standard: 30, thorough: 60 };
 // In the test run only, a fake encryptor stands in, because a virtual display has no key store.
 const fakeSafe = { isEncryptionAvailable: () => true, encryptString: (t) => Buffer.from([...Buffer.from(t)].reverse()), decryptString: (b) => Buffer.from([...b].reverse()).toString() };
 const keystore = createKeystore(path.join(app.getPath('userData'), 'ai'), TEST && process.env.A11Y_TEST_SAFESTORAGE === '1' ? fakeSafe : safeStorage);
-let memoryKey = null; // a key the owner chose to use for this session only, never written anywhere
+const sessionKeys = new Map(); // keys this computer could not protect, kept for this session only and never written anywhere
+// Where Ollama is. Only the app's own test run may point this elsewhere (at a stand-in), and it must still be on this computer.
 const AI_CALLS = { quick: 10, standard: 30, thorough: 80 };
-const AI_DEFAULTS = { kind: 'anthropic', baseUrl: '', model: '', prices: { inputPerM: 0, outputPerM: 0 }, cap: 1, timeoutMs: 45000 };
-async function aiSettings() { return { ...AI_DEFAULTS, ...(await keystore.loadSettings()) }; }
-async function aiKey() { return memoryKey || (await keystore.loadKey()); }
+const OLLAMA_BASE = (TEST && process.env.A11Y_TEST_OLLAMA_URL) || LOCAL_URL;
+const REGISTRY_BASE = (TEST && process.env.A11Y_TEST_REGISTRY_URL) || undefined;
+async function aiSaved() { return normaliseSaved(await keystore.loadSettings()); }
+// Keys by the service and address they were saved for. A key is only ever found under its own id.
+async function keyLookup() {
+  const m = new Map();
+  for (const id of await keystore.idsWithKeys()) m.set(id, await keystore.loadKey(id));
+  for (const [id, k] of sessionKeys) m.set(id, k);
+  return { get: (id) => m.get(id) || null };
+}
 const typicalCall = estimateTokens({ system: 'x'.repeat(900), user: 'x'.repeat(200), images: [1, 2] }, 300);
 
 const log = createLog();
@@ -95,12 +110,18 @@ ipcMain.handle('audit:start', async (e, { address, size, consent, useAi, aiConse
   if (current) return { ok: false, error: 'A check is already running.' };
   let ai = null;
   if (useAi) {
-    const st = await aiSettings(); const key = await aiKey();
-    const problem = !KINDS.includes(st.kind) ? 'AI checking is not set up yet.' : !st.model ? 'Please choose an AI model in the AI settings first.' : (!key && !st.keyOptional) ? 'Please save your AI key in the AI settings first.' : null;
-    if (problem) return { ok: false, field: 'ai', error: problem };
-    const plan = { maxCalls: AI_CALLS[size], cap: st.cap, estimatedCost: Math.round(AI_CALLS[size] * estimateCost(typicalCall, st.prices) * 10000) / 10000 };
+    const eff = effectiveSettings(await aiSaved(), await keyLookup(), { localUrl: OLLAMA_BASE });
+    if (!eff.ok) return { ok: false, field: 'ai', error: eff.problem };
+    if (eff.where === 'local') {
+      const st = await ollamaStatus(OLLAMA_BASE);
+      if (!st.running) return { ok: false, field: 'ai', error: 'Ollama is not running on this computer. Start it, or change the AI settings.' };
+      const lm = await localModels(OLLAMA_BASE);
+      if (!lm.models.some((m) => m.id === eff.settings.model)) return { ok: false, field: 'ai', error: 'The model you chose is not on this computer (or cannot read pictures). Open the AI settings and choose or download one.' };
+    }
+    const st = eff.settings;
+    const plan = { maxCalls: AI_CALLS[size], cap: st.cap, estimatedCost: st.costKnown ? Math.round(AI_CALLS[size] * estimateCost(typicalCall, st.prices) * 10000) / 10000 : 0 };
     if (!aiConsent) return { ok: false, needConsent: true, consent: describeConsent(st, plan) };
-    ai = { enabled: true, settings: { ...st, apiKey: key }, consent: { accepted: true, provider: st.kind, model: st.model, at: new Date().toISOString() }, cap: st.cap, maxCalls: AI_CALLS[size], cacheDir: path.join(app.getPath('userData'), 'ai', 'cache') };
+    ai = { enabled: true, settings: st, consent: { accepted: true, provider: st.kind, model: st.model, at: new Date().toISOString() }, cap: st.cap, maxCalls: AI_CALLS[size], cacheDir: path.join(app.getPath('userData'), 'ai', 'cache') };
   }
   const host = new URL(a.url).host;
   // two checks of one site in the same minute must not share a folder, or the second would overwrite the first
@@ -135,36 +156,91 @@ ipcMain.handle('audit:start', async (e, { address, size, consent, useAi, aiConse
   return { ok: true, dir };
 });
 
+const gb = (b) => Math.round((b / 1e9) * 10) / 10;
+async function computerInfo() {
+  let freeGb = null;
+  try { const st = await fs.statfs(os.homedir()); freeGb = gb(st.bavail * st.bsize); } catch { /* unknown */ }
+  return { memoryGb: gb(os.totalmem()), freeDiskGb: freeGb };
+}
 ipcMain.handle('ai:get', async (e) => {
   guard(e);
-  const st = await aiSettings();
-  return { settings: st, hasKey: !!memoryKey || await keystore.hasKey(), keyIsSessionOnly: !!memoryKey, canSaveKey: keystore.available(), kinds: KINDS };
+  const legacyKeyDropped = await keystore.dropLegacyKey();
+  return {
+    saved: await aiSaved(), canSaveKey: keystore.available(), legacyKeyDropped,
+    services: Object.entries(SERVICES).map(([id, sv]) => ({ id, label: sv.label, keyUrl: sv.keyUrl, keyWhere: sv.keyWhere, needsAddress: !!sv.needsAddress, defaultBase: sv.baseUrl })),
+    computer: await computerInfo(), installUrl: INSTALL_URL,
+  };
 });
-ipcMain.handle('ai:save', async (e, { settings, key } = {}) => {
+// Is there a key saved (or held for this session) for exactly this service and address?
+ipcMain.handle('ai:keystatus', async (e, { service, baseUrl } = {}) => {
   guard(e);
-  const s = settings || {};
-  if (!KINDS.includes(s.kind)) return { ok: false, error: 'Please choose a provider.' };
-  const num = (v, d) => (Number.isFinite(+v) && +v >= 0 ? +v : d);
-  const clean = { kind: s.kind, baseUrl: String(s.baseUrl || '').trim(), model: String(s.model || '').trim(), cap: num(s.cap, 1), keyOptional: !!s.keyOptional,
-    prices: { inputPerM: num(s.prices && s.prices.inputPerM, 0), outputPerM: num(s.prices && s.prices.outputPerM, 0) }, timeoutMs: 45000 };
-  if (clean.baseUrl && !/^https?:\/\//i.test(clean.baseUrl)) return { ok: false, field: 'ai-url', error: 'The address must start with http:// or https://.' };
-  if (!clean.model) return { ok: false, field: 'ai-model', error: 'Please type the name of the model to use.' };
-  await keystore.saveSettings(clean);
+  const id = keyId(service, baseUrl);
+  return { has: !!(await keyLookup()).get(id), sessionOnly: sessionKeys.has(id) && !(await keystore.hasKey(id)) };
+});
+ipcMain.handle('ai:save', async (e, { choice, key } = {}) => {
+  guard(e);
+  const v = validateChoice(choice);
+  if (!v.ok) return v;
+  await keystore.saveSettings(v.saved);
   let note = '';
-  if (key && String(key).trim()) {
-    const r = await keystore.saveKey(key);
-    if (r.ok) memoryKey = null; else { memoryKey = String(key).trim(); note = r.reason + ' It will be used until you close the app.'; }
+  if (v.saved.where === 'online' && key && String(key).trim()) {
+    const id = keyId(v.saved.online.service, v.saved.online.baseUrl);
+    const r = await keystore.saveKey(id, key);
+    if (r.ok) sessionKeys.delete(id); else { sessionKeys.set(id, String(key).trim()); note = r.reason + ' It will be used until you close the app.'; }
   }
   return { ok: true, note };
 });
-ipcMain.handle('ai:removeKey', async (e) => { guard(e); memoryKey = null; await keystore.removeKey(); return { ok: true }; });
-// One tiny call, to see whether the settings work. This is the only live path that cannot be checked by the app's own tests.
+ipcMain.handle('ai:removeKey', async (e, { service, baseUrl } = {}) => { guard(e); const id = keyId(service, baseUrl); sessionKeys.delete(id); await keystore.removeKey(id); return { ok: true }; });
+// The list of models an online service offers. The key typed on the screen is used for this one request only.
+ipcMain.handle('ai:models', async (e, { service, baseUrl, key } = {}) => {
+  guard(e);
+  const apiKey = (key && String(key).trim()) || (await keyLookup()).get(keyId(service, baseUrl)) || '';
+  return listOnlineModels({ service, baseUrl, apiKey });
+});
+// What Ollama (the program that runs a model on this computer) is doing: running or not, which models are already here,
+// and the download size of each model we recommend, asked of Ollama's library.
+ipcMain.handle('ollama:status', async (e) => {
+  guard(e);
+  const [st, sizes, computer] = await Promise.all([ollamaStatus(OLLAMA_BASE), modelSizes(RECOMMENDED.map((r) => r.id), { registry: REGISTRY_BASE }), computerInfo()]);
+  const lm = st.running ? await localModels(OLLAMA_BASE) : { models: [], hidden: { cloud: 0, noVision: 0 } };
+  lastSizes = Object.fromEntries(Object.entries(sizes).map(([k, v]) => [k, v.bytes]));
+  const have = new Set(lm.models.map((m) => m.id));
+  return { running: st.running, version: st.version || null, models: lm.models, hidden: lm.hidden, installUrl: INSTALL_URL, computer,
+    recommended: RECOMMENDED.map((r) => ({ ...r, sizeBytes: (sizes[r.id] && sizes[r.id].bytes) || r.sizeBytes, sizeFromLibrary: !!(sizes[r.id] && sizes[r.id].fromLibrary), downloaded: have.has(r.id) })) };
+});
+let currentPull = null;
+let lastSizes = {};   // download sizes most recently asked of Ollama's library, so the progress bar knows the real total
+const sendPull = (payload) => { if (win && !win.isDestroyed()) win.webContents.send('ai:pull', payload); };
+ipcMain.handle('ollama:pull', async (e, { model } = {}) => {
+  guard(e);
+  if (!RECOMMENDED.some((r) => r.id === model)) return { ok: false, error: 'That model is not on the list.' };
+  if (currentPull) return { ok: false, error: 'A download is already running.' };
+  const ac = new AbortController(); currentPull = { ac, model };
+  log.add('ai', 'local model download started');
+  (async () => {
+    const r = await pullModel({ base: OLLAMA_BASE, model, expectedTotal: lastSizes[model] || (RECOMMENDED.find((x) => x.id === model) || {}).sizeBytes || 0, signal: ac.signal, onProgress: (p) => sendPull({ type: 'progress', model, ...p }) });
+    currentPull = null;
+    log.add('ai', `local model download ${r.ok ? 'finished' : 'ended: ' + r.reason}`);
+    sendPull({ type: 'done', model, ok: r.ok, reason: r.reason || null, text: r.ok ? 'The model is ready.' : (PULL_TEXT[r.reason] || PULL_TEXT.failed) });
+  })();
+  return { ok: true };
+});
+ipcMain.handle('ollama:cancel', (e) => { guard(e); if (currentPull) currentPull.ac.abort(); return { ok: true }; });
+
+// One tiny request to see whether the settings work, with a small picture so we also learn whether the model can see it.
+// This is the only live path that the app's own tests cannot check against a real service.
 ipcMain.handle('ai:test', async (e) => {
   guard(e);
-  const st = await aiSettings(); const key = await aiKey();
-  const provider = createProvider({ ...st, apiKey: key, timeoutMs: 20000 });
-  const r = await provider.judge({ system: 'Reply with exactly {"ok":true} and nothing else.', user: 'ping', images: [], schema: { type: 'object', required: ['ok'], properties: { ok: { type: 'boolean' } } }, maxOutputTokens: 20 });
-  return r.ok ? { ok: true, host: safeHost(st.baseUrl), unverifiedNote: 'The connection worked. Only your own run can show that the AI judges what it is shown well.' } : { ok: false, reason: r.reason, message: REASON_TEXT[r.reason] || 'The test did not work.' };
+  const eff = effectiveSettings(await aiSaved(), await keyLookup(), { localUrl: OLLAMA_BASE });
+  if (!eff.ok) return { ok: false, reason: 'not-configured', message: eff.problem };
+  if (eff.where === 'local') {
+    const st = await ollamaStatus(OLLAMA_BASE);
+    if (!st.running) return { ok: false, reason: 'unreachable', message: 'Ollama is not running on this computer. Start it and try again.' };
+  }
+  const provider = createProvider({ ...eff.settings, timeoutMs: eff.where === 'local' ? 240000 : 30000 });
+  const r = await selfCheck(provider);
+  if (!r.ok) return { ok: false, reason: r.reason, message: (REASON_TEXT[r.reason] || 'The test did not work.') + (r.reason === 'malformed' ? ' The model did not answer in the form this check needs, so it is not suitable.' : '') };
+  return { ok: true, where: eff.where, sawPicture: r.sawPicture, judgedRight: r.judgedRight, message: selfCheckText(r, eff.where) };
 });
 
 ipcMain.handle('audit:stop', (e) => { guard(e); log.add('run', 'stop pressed'); if (current) current.ac.abort(); return { ok: true }; });

@@ -1,3 +1,4 @@
+[hidden]{display:none !important}
 :root{--ink:#1a1a1a;--paper:#fff;--soft:#f3f4f6;--line:#6b6b6b;--link:#0b3d91;--warn:#fff4d6;--bad:#8a1c1c}
 *{box-sizing:border-box}
 html{font-size:100%}

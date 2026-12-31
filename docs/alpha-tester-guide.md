@@ -8,7 +8,7 @@ You type the address of a website you run, and it checks a sample of the pages. 
 ## Before you start
 - Only check a website you own or run, or one you have permission to test.
 - It works on Windows 10 and 11. You do not need to install anything else.
-- Leave the optional AI check switched off unless you have an AI account and accept that it costs you money. It has only been tested against a stand-in so far, so it is the least trustworthy part.
+- Leave the optional AI check switched off unless you want to try it. You can run it on your own computer (free, but it needs a program called Ollama and a download of a few gigabytes, and it can be slow without a graphics card) or use an online service (you need an account, and it costs money). Opinions from small models in particular can be poor. It is the least trustworthy part of the app.
 
 ## Install it
 1. Open the installer file you were given.

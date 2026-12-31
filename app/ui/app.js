@@ -84,42 +84,215 @@ function began(r) {
 }
 
 // ---------- AI: settings and consent ----------
-const KEY_HINT = { saved: 'A key is saved on this computer, protected by Windows. Type a new one to replace it.', session: 'A key is held for this session only. This computer could not protect a saved key.', none: 'No key saved yet.' };
-function clearAiErrors() { for (const id of ['ai-url', 'ai-model']) { const e = $(id + '-error'); e.hidden = true; e.textContent = ''; } }
+// Two clear choices: on this computer (through Ollama), or an online service picked by name. Technical details are filled in or tucked under Advanced.
+let aiInfo = null;            // what the app knows: services, saved choice, computer
+let aiOllama = null;          // last look at Ollama
+let aiModels = [];            // models fetched from the online service
+const bytesText = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`);
+const AI_ERRORS = ['ai-where', 'ai-service', 'ai-url', 'ai-model'];
+function clearAiErrors() { for (const id of AI_ERRORS) { const e = $(id + '-error'); e.hidden = true; e.textContent = ''; } }
+function showAiError(field, text) { const e = $(field + '-error'); if (!e) { $('ai-message').textContent = text; return; } e.textContent = text; e.hidden = false; announce(text); }
+const whereChosen = () => (document.querySelector('input[name=aiwhere]:checked') || {}).value || null;
+
+function homeAiNote(saved) {
+  $('use-ai-now').textContent = saved && saved.where === 'local' ? 'Currently set to run on this computer, so nothing leaves it. '
+    : saved && saved.where === 'online' ? `Currently set to use an online service (${(aiInfo.services.find((x) => x.id === saved.online.service) || {}).label || 'online'}), so pictures and text are sent to it. `
+      : 'Not set up yet. ';
+}
+
+function fillServices() {
+  const sel = $('ai-service'); sel.textContent = '';
+  for (const sv of aiInfo.services) sel.append(el('option', { value: sv.id, text: sv.label }));
+}
+const currentService = () => aiInfo.services.find((x) => x.id === $('ai-service').value) || aiInfo.services[0];
+const chosenModel = () => ($('ai-model-typed').checked ? $('ai-model').value.trim() : ($('ai-model-select').value || ''));
+const currentAddress = () => $('ai-url').value.trim();
+
+async function refreshKeyHint() {
+  const sv = currentService();
+  const st = await window.a11y.aiKeyStatus({ service: sv.id, baseUrl: currentAddress() });
+  $('ai-key-hint').textContent = (st.has ? (st.sessionOnly ? 'A key is held for this session only, because this computer could not protect a saved one. ' : 'A key for this service is already saved on this computer, protected by Windows. Paste a new one only to replace it. ') : 'No key saved for this service yet. ')
+    + `You get a key from ${sv.keyWhere}.`;
+  $('ai-remove').disabled = !st.has;
+  $('ai-key-where').hidden = !sv.keyUrl;
+  $('ai-url').placeholder = sv.defaultBase || 'https://...';
+  return st;
+}
+function showModelChoices(models, selected) {
+  aiModels = models;
+  const sel = $('ai-model-select'); sel.textContent = '';
+  for (const m of models) sel.append(el('option', { value: m.id, text: m.label + (m.vision === true ? ' (reads pictures)' : m.vision === false ? ' (cannot read pictures)' : '') }));
+  if (selected && !models.some((m) => m.id === selected)) sel.append(el('option', { value: selected, text: selected }));
+  if (selected) sel.value = selected;
+  $('ai-model-pick').hidden = models.length === 0 && !selected;
+}
+function modelTyped(on) {
+  $('ai-model').hidden = !on; $('ai-model-label').hidden = !on; $('ai-model-hint').hidden = !on; $('ai-model-pick').hidden = on || (!aiModels.length && !$('ai-model-select').options.length);
+}
+async function loadModels(quiet) {
+  const sv = currentService();
+  $('ai-models-status').textContent = 'Asking the service for its models';
+  const r = await window.a11y.aiModels({ service: sv.id, baseUrl: currentAddress(), key: $('ai-key').value });
+  if (r.ok) {
+    showModelChoices(r.models, chosenModel());
+    $('ai-models-status').textContent = `${r.models.length} models found. Models marked "reads pictures" are the ones this check needs; others may not work.`;
+    if (!$('ai-model-typed').checked) modelTyped(false);
+  } else {
+    $('ai-models-status').textContent = r.message;
+    if (!quiet) { $('ai-model-typed').checked = true; modelTyped(true); }
+  }
+  if (!quiet) announce($('ai-models-status').textContent);
+}
+
+// ---- on this computer ----
+function renderLocal() {
+  const o = aiOllama, ready = $('ai-local-ready'), inst = $('ai-local-install');
+  if (!o) { $('ai-local-status').textContent = 'Looking for Ollama'; return; }
+  inst.hidden = o.running; ready.hidden = !o.running;
+  $('ai-local-status').textContent = o.running ? `Ollama is running on this computer (version ${o.version || 'unknown'}).` : 'Ollama was not found on this computer. It is either not installed yet or not running.';
+  if (!o.running) return;
+  const saved = aiInfo.saved.local.model;
+  const list = $('ai-local-have-list'); list.textContent = '';
+  if (!o.models.length) list.append(el('p', { text: 'None yet. Download one below.' }));
+  for (const m of o.models) {
+    const id = 'ai-lm-' + m.id.replace(/[^a-z0-9]/gi, '_');
+    const inp = el('input', { type: 'radio', id, name: 'ai-local-model', value: m.id });
+    if (m.id === saved || (!saved && o.models.length === 1)) inp.checked = true;
+    list.append(el('p', { class: 'radio' }, inp, el('label', { for: id, text: `${m.id}${m.sizeBytes ? ' (' + bytesText(m.sizeBytes) + ')' : ''}` })));
+  }
+  const hid = $('ai-local-hidden'); const hs = [];
+  if (o.hidden.cloud) hs.push(`${o.hidden.cloud} Ollama cloud model${o.hidden.cloud === 1 ? ' is' : 's are'} left out, because ${o.hidden.cloud === 1 ? 'it runs' : 'they run'} on another company's computers and would send your data away`);
+  if (o.hidden.noVision) hs.push(`${o.hidden.noVision} downloaded model${o.hidden.noVision === 1 ? '' : 's'} left out because ${o.hidden.noVision === 1 ? 'it cannot' : 'they cannot'} read pictures`);
+  hid.hidden = !hs.length; hid.textContent = hs.join('. ') + (hs.length ? '.' : '');
+  const c = o.computer;
+  $('ai-computer').textContent = `Each model below can read pictures. The size is what is downloaded and kept on this computer. Smaller models are not offered, because the ones we tried could not follow the instructions this check needs. After a download, choose "Test it".${c.memoryGb ? ` This computer has about ${c.memoryGb} GB of memory` : ''}${c.freeDiskGb != null ? ` and about ${c.freeDiskGb} GB of free space.` : '.'} Without a powerful graphics card a model can be slow: in one test on an ordinary computer each request took around half a minute, which would add about 5 minutes to a Quick check, 15 to a Standard check and 40 or more to a Thorough check.`;
+  const ul = $('ai-recommended'); ul.textContent = '';
+  for (const r of o.recommended) {
+    const enough = !c.memoryGb || c.memoryGb >= r.memoryGb;
+    const b = el('button', { type: 'button', text: r.downloaded ? 'Downloaded' : `Download (${bytesText(r.sizeBytes)})` });
+    b.disabled = !!r.downloaded || !!pulling;
+    b.setAttribute('aria-label', r.downloaded ? `${r.name} is already downloaded` : `Download ${r.name}, ${bytesText(r.sizeBytes)}`);
+    b.addEventListener('click', () => startPull(r));
+    ul.append(el('li', { class: 'card' }, el('h4', { text: `${r.name}${r.tag ? ' (' + r.tag + ')' : ''}` }),
+      el('p', { text: `${bytesText(r.sizeBytes)} to download${r.sizeFromLibrary ? '' : ' (about)'}. Needs about ${r.memoryGb} GB of memory. ${r.note}` }),
+      enough ? '' : el('p', { class: 'hint', text: `This computer has less memory than this model needs (${c.memoryGb} GB), so it may be very slow or fail.` }), b));
+  }
+}
+async function loadOllama() {
+  $('ai-local-status').textContent = 'Looking for Ollama';
+  aiOllama = await window.a11y.ollamaStatus();
+  renderLocal();
+}
+let pulling = null;
+function startPull(r) {
+  if (pulling) return;
+  pulling = r.id;
+  $('ai-pull').hidden = false; $('ai-pull-label').textContent = `Downloading ${r.name} (${bytesText(r.sizeBytes)})`;
+  $('ai-pull-bar').value = 0; $('ai-pull-text').textContent = 'Starting. Please keep the app open.';
+  for (const b of $('ai-recommended').querySelectorAll('button')) b.disabled = true;
+  announce(`Downloading ${r.name}.`);
+  window.a11y.pullModel({ model: r.id }).then((res) => { if (!res.ok) { pulling = null; $('ai-pull-text').textContent = res.error; renderLocal(); } });
+  $('ai-pull-cancel').focus();
+}
+window.a11y.onPullEvent((ev) => {
+  if (ev.type === 'progress') {
+    $('ai-pull-bar').value = ev.percent;
+    $('ai-pull-text').textContent = ev.total ? `${bytesText(ev.completed)} of ${bytesText(ev.total)} (${ev.percent}%)` : (ev.status || 'Working');
+    if (ev.percent % 25 === 0 && ev.percent > 0) announce(`${ev.percent} per cent downloaded.`);
+  } else if (ev.type === 'done') {
+    pulling = null;
+    $('ai-pull-text').textContent = ev.text;
+    announce(ev.text);
+    if (ev.ok) { aiInfo.saved.local.model = ev.model; }
+    loadOllama().then(() => { if (ev.ok) { const rb = document.querySelector(`input[name=ai-local-model][value="${CSS.escape(ev.model)}"]`); if (rb) rb.checked = true; $('ai-pull').hidden = true; $('ai-message').textContent = `${ev.model} is ready. Choose Save to use it.`; } });
+  }
+});
+$('ai-pull-cancel').addEventListener('click', async () => { $('ai-pull-text').textContent = 'Stopping'; await window.a11y.cancelPull(); });
+$('ai-ollama-open').addEventListener('click', () => window.a11y.openLink(aiInfo.installUrl));
+$('ai-ollama-recheck').addEventListener('click', () => loadOllama());
+
+// ---- the screen ----
+function applyWhere() {
+  const w = whereChosen();
+  $('ai-local').hidden = w !== 'local'; $('ai-online').hidden = w !== 'online';
+  $('ai-remove').hidden = w !== 'online';
+  if (w === 'local' && !aiOllama) loadOllama();
+}
 async function openAi() {
   clearAiErrors(); $('ai-message').textContent = ''; $('ai-key').value = '';
-  const g = await window.a11y.aiGet();
-  const st = g.settings;
-  $('ai-kind').value = st.kind; $('ai-url').value = st.baseUrl || ''; $('ai-model').value = st.model || '';
-  $('ai-in').value = String(st.prices.inputPerM || ''); $('ai-out').value = String(st.prices.outputPerM || ''); $('ai-cap').value = String(st.cap);
-  $('ai-key-hint').textContent = g.hasKey ? (g.keyIsSessionOnly ? KEY_HINT.session : KEY_HINT.saved) : KEY_HINT.none;
-  $('ai-remove').disabled = !g.hasKey;
+  aiInfo = await window.a11y.aiGet();
+  const sv = aiInfo.saved;
+  fillServices();
+  // the recommended choice is local, but nothing is preselected for someone who has not chosen yet
+  document.querySelectorAll('input[name=aiwhere]').forEach((r) => { r.checked = r.value === sv.where; });
+  $('ai-service').value = sv.online.service; $('ai-url').value = sv.online.baseUrl || '';
+  $('ai-in').value = sv.prices.inputPerM == null ? '' : String(sv.prices.inputPerM); $('ai-out').value = sv.prices.outputPerM == null ? '' : String(sv.prices.outputPerM); $('ai-cap').value = sv.cap == null ? '' : String(sv.cap);
+  aiModels = []; $('ai-model-select').textContent = ''; $('ai-models-status').textContent = '';
+  $('ai-model').value = sv.online.model; $('ai-model-typed').checked = false;
+  showModelChoices(sv.online.model ? [{ id: sv.online.model, label: sv.online.model, vision: null }] : [], sv.online.model);
+  modelTyped(false);
+  await refreshKeyHint();
+  if (aiInfo.legacyKeyDropped) $('ai-message').textContent = 'A key saved by an older version could not be tied to a service, so it was removed. Please paste your key again.';
+  if (sv.where === 'local') { aiOllama = null; }
+  applyWhere();
   show('ai');
 }
 $('open-ai').addEventListener('click', openAi);
-$('ai-back').addEventListener('click', () => show('home'));
+$('ai-back').addEventListener('click', async () => { homeAiNote((await window.a11y.aiGet()).saved); show('home'); });
+document.querySelectorAll('input[name=aiwhere]').forEach((r) => r.addEventListener('change', applyWhere));
+$('ai-service').addEventListener('change', async () => { aiModels = []; $('ai-model-select').textContent = ''; $('ai-model-pick').hidden = true; $('ai-models-status').textContent = ''; $('ai-url').value = ''; await refreshKeyHint(); });
+$('ai-url').addEventListener('change', async () => { await refreshKeyHint(); });
+$('ai-key-where').addEventListener('click', () => { const sv = currentService(); if (sv.keyUrl) window.a11y.openLink(sv.keyUrl); });
+$('ai-load-models').addEventListener('click', () => loadModels(false));
+$('ai-model-typed').addEventListener('change', () => { modelTyped($('ai-model-typed').checked); if ($('ai-model-typed').checked && !$('ai-model').value) $('ai-model').value = $('ai-model-select').value || ''; });
+
+function collectChoice() {
+  const w = whereChosen();
+  const local = (document.querySelector('input[name=ai-local-model]:checked') || {}).value || '';
+  return { where: w, local: { model: local }, online: { service: $('ai-service').value, baseUrl: currentAddress(), model: chosenModel() },
+    prices: { inputPerM: $('ai-in').value, outputPerM: $('ai-out').value }, cap: $('ai-cap').value };
+}
 $('ai-form').addEventListener('submit', async (ev) => {
   ev.preventDefault(); clearAiErrors();
-  const r = await window.a11y.aiSave({ key: $('ai-key').value, settings: { kind: $('ai-kind').value, baseUrl: $('ai-url').value, model: $('ai-model').value, cap: $('ai-cap').value, prices: { inputPerM: $('ai-in').value, outputPerM: $('ai-out').value } } });
+  const choice = collectChoice();
+  if (choice.where === 'local' && !choice.local.model) { showAiError('ai-model', 'Please choose a model on this computer, or download one.'); return; }
+  const r = await window.a11y.aiSave({ choice, key: $('ai-key').value });
   if (!r.ok) {
-    const e = $((r.field || 'ai-model') + '-error'); e.textContent = r.error; e.hidden = false; ($(r.field === 'ai-url' ? 'ai-url' : 'ai-model')).focus(); return;
+    showAiError(r.field, r.error);
+    const target = { 'ai-where': 'ai-where-local', 'ai-service': 'ai-service', 'ai-url': 'ai-url', 'ai-model': $('ai-model-typed').checked ? 'ai-model' : 'ai-model-select' }[r.field];
+    if (r.field === 'ai-url') $('ai-advanced').open = true;
+    if (target) $(target).focus(); return;
   }
-  // update the key line first, then say "Saved", so nobody (or any test) sees the message before the screen is up to date
-  const g = await window.a11y.aiGet(); $('ai-key-hint').textContent = g.hasKey ? (g.keyIsSessionOnly ? KEY_HINT.session : KEY_HINT.saved) : KEY_HINT.none; $('ai-key').value = ''; $('ai-remove').disabled = !g.hasKey;
-  $('ai-message').textContent = 'Saved.' + (r.note ? ' ' + r.note : ''); announce('Saved.');
+  aiInfo = await window.a11y.aiGet(); homeAiNote(aiInfo.saved);
+  $('ai-key').value = ''; await refreshKeyHint();
+  const noPrices = choice.where === 'online' && (choice.prices.inputPerM === '' || choice.prices.outputPerM === '');
+  $('ai-message').textContent = 'Saved.' + (r.note ? ' ' + r.note : '') + (noPrices ? ' No prices were entered, so the spending limit cannot count money. The check will be limited by the number of requests instead.' : '');
+  announce('Saved.');
 });
-$('ai-remove').addEventListener('click', async () => { await window.a11y.aiRemoveKey(); $('ai-key-hint').textContent = KEY_HINT.none; $('ai-remove').disabled = true; $('ai-message').textContent = 'Your saved key has been removed.'; announce('Key removed.'); });
+$('ai-remove').addEventListener('click', async () => { const sv = currentService(); await window.a11y.aiRemoveKey({ service: sv.id, baseUrl: currentAddress() }); await refreshKeyHint(); $('ai-message').textContent = `Your saved key for ${sv.label} has been removed.`; announce('Key removed.'); });
 $('ai-test').addEventListener('click', async () => {
-  $('ai-message').textContent = 'Testing. This makes one tiny request to the provider.';
+  $('ai-message').textContent = 'Testing. This sends one small test picture to the AI. On this computer it can take a minute.';
+  announce($('ai-message').textContent);
+  const choice = collectChoice();
+  // test what is on the screen: save it first
+  const r0 = await window.a11y.aiSave({ choice, key: $('ai-key').value });
+  if (!r0.ok) { $('ai-message').textContent = ''; showAiError(r0.field, r0.error); return; }
+  $('ai-key').value = ''; await refreshKeyHint();
   const r = await window.a11y.aiTest();
-  $('ai-message').textContent = r.ok ? `It worked: ${r.host || 'the provider'} answered. ${r.unverifiedNote}` : `It did not work. ${r.message}`;
+  $('ai-message').textContent = r.ok ? r.message : `It did not work. ${r.message}`;
   announce($('ai-message').textContent);
 });
+
 function showConsent(c) {
-  $('consent-who').textContent = `Provider: ${c.provider}${c.host ? ' (' + c.host + ')' : ''}, model: ${c.model}. Up to ${c.maxCalls} requests will be made.`;
+  $('consent-who').textContent = c.local
+    ? `The AI runs on this computer (through Ollama), using the model ${c.model}. Up to ${c.maxCalls} requests will be made. No key is used and nothing is paid.`
+    : `Service: ${c.service ? (aiInfo && aiInfo.services.find((x) => x.id === c.service) || {}).label || c.service : c.provider} (${c.host}), model: ${c.model}. Up to ${c.maxCalls} requests will be made.`;
   const fill = (id, items) => { const u = $(id); u.textContent = ''; for (const t of items) u.append(el('li', { text: t })); };
   fill('consent-sends', c.sends); fill('consent-not', c.doesNotSend);
-  $('consent-cost').textContent = `Estimated cost: about ${c.estimatedCost} in your provider's money (from the prices you typed, so only an estimate). The check stops asking the AI when it reaches your limit of ${c.cap}. The AI's answers are opinions, and are always marked "please confirm".`;
+  $('consent-to').textContent = c.sendsTo;
+  $('consent-cost').textContent = c.local ? "Cost: none. The AI's answers are opinions, and are always marked \"please confirm\"."
+    : (c.costKnown === false ? `Cost: not estimated, because no prices were entered, so the cost cannot be counted. The check is limited to ${c.maxCalls} requests instead. The AI's answers are opinions, and are always marked "please confirm".`
+      : `Estimated cost: about ${c.estimatedCost} in your service's money (from the prices you typed, so only an estimate). The check stops asking the AI when it reaches your limit${c.cap != null ? ' of ' + c.cap : ''}. The AI's answers are opinions, and are always marked "please confirm".`);
   show('consent');
 }
 $('consent-no').addEventListener('click', () => show('home'));
@@ -128,8 +301,6 @@ $('consent-yes').addEventListener('click', async () => {
   if (!r.ok) { show('home'); showError(r.field, r.error || 'That did not work.'); return; }
   began(r);
 });
-
-for (const r of document.querySelectorAll('input[name=size]')) r.addEventListener('change', updateEstimate);
 
 // ---------- progress ----------
 $('stop').addEventListener('click', async () => { $('progress-text').textContent = 'Stopping. Finishing the page we are on'; announce('Stopping the check.'); await window.a11y.stopAudit(); });
@@ -424,6 +595,7 @@ $('fb-form').addEventListener('submit', async (ev) => {
 });
 
 // ---------- start ----------
+window.a11y.aiGet().then((i) => { aiInfo = i; homeAiNote(i.saved); }).catch(() => {});
 window.a11y.info().then((i) => { appVersion = i.version; $('ver').textContent = `Alpha version ${i.version}`; document.title = document.title + ` (Alpha ${i.version})`; });
 offEvent = window.a11y.onEvent(onEvent);
 updateEstimate();

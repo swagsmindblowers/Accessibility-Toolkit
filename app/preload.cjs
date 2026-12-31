@@ -31,5 +31,11 @@ contextBridge.exposeInMainWorld('a11y', {
   aiGet: call('ai:get'),
   aiSave: call('ai:save'),
   aiRemoveKey: call('ai:removeKey'),
+  aiKeyStatus: call('ai:keystatus'),
+  aiModels: call('ai:models'),
   aiTest: call('ai:test'),
+  ollamaStatus: call('ollama:status'),
+  pullModel: call('ollama:pull'),
+  cancelPull: call('ollama:cancel'),
+  onPullEvent: (cb) => { const h = (_e, ev) => cb(ev); ipcRenderer.on('ai:pull', h); return () => ipcRenderer.removeListener('ai:pull', h); },
 });

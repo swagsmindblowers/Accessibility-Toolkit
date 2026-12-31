@@ -159,17 +159,17 @@ check('consent: needed, matching the provider and model, and says what is and is
   const fake = { isEncryptionAvailable: () => true, encryptString: (s) => Buffer.from([...Buffer.from(s)].reverse()), decryptString: (b) => Buffer.from([...b].reverse()).toString() };
   const ks = createKeystore(dir, fake);
   check('keystore: saves a key encrypted, loads it back, and the file does not contain it in plain text',
-    (await ks.saveKey(KEY)).ok && (await ks.loadKey()) === KEY && !(await fs.readFile(path.join(dir, 'ai-key.bin'))).toString().includes(KEY) && await ks.hasKey());
+    (await ks.saveKey('openai|api.openai.com', KEY)).ok && (await ks.loadKey('openai|api.openai.com')) === KEY && !(await fs.readFile(path.join(dir, 'ai-keys.bin'))).toString().includes(KEY) && await ks.hasKey('openai|api.openai.com'));
   await ks.saveSettings({ kind: 'openai-compatible', model: 'm1', apiKey: KEY, baseUrl: 'http://x' });
   const files = await fs.readdir(dir);
   const alltext = (await Promise.all(files.filter((f) => f.endsWith('.json')).map((f) => fs.readFile(path.join(dir, f), 'utf8')))).join('');
   check('keystore: settings never contain a key, even if one is passed in', !alltext.includes(KEY) && (await ks.loadSettings()).model === 'm1');
-  await ks.removeKey();
-  check('keystore: remove key really removes it', !(await ks.hasKey()) && (await ks.loadKey()) === null);
+  await ks.removeKey('openai|api.openai.com');
+  check('keystore: remove key really removes it', !(await ks.hasKey('openai|api.openai.com')) && (await ks.loadKey('openai|api.openai.com')) === null);
   const none = createKeystore(await fs.mkdtemp(path.join(os.tmpdir(), 'a11y-key2-')), { isEncryptionAvailable: () => false });
-  const refused = await none.saveKey(KEY);
+  const refused = await none.saveKey('openai|api.openai.com', KEY);
   check('keystore: with no operating-system encryption it refuses to save, in plain words, and writes nothing', !refused.ok && /cannot protect/.test(refused.reason) && !(await none.hasKey()));
-  check('keystore: a missing safeStorage object is also a refusal, not a crash', !(await createKeystore(dir, undefined).saveKey(KEY)).ok);
+  check('keystore: a missing safeStorage object is also a refusal, not a crash', !(await createKeystore(dir, undefined).saveKey('openai|api.openai.com', KEY)).ok);
 }
 
 // blanking form fields before a picture is taken

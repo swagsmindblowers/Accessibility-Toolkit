@@ -37,17 +37,21 @@ port = server.address().port;
 const ADDRESS = `http://localhost:${port}/`;
 
 const runs = await fs.mkdtemp(path.join(os.tmpdir(), 'a11y-app-runs-'));
+const userData = await fs.mkdtemp(path.join(os.tmpdir(), 'a11y-app-user-'));
 const photo = path.join(runs, 'photo.png');
 await fs.writeFile(photo, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
 
 let fails = 0; let total = 0;
 const check = (name, ok, extra = '') => { total++; if (!ok) { fails++; console.log(`FAIL ${name}${extra ? ': ' + extra : ''}`); } else console.log(`ok   ${name}`); };
 
+// A stand-in for an AI service AND for Ollama (the program that runs a model on this computer). The app's test run is pointed at it.
+const aiMock = { server: await startMock(), colour: 'red' };
+
 // A11Y_APP_BINARY=/path/to/packaged/app tests the built app instead of the source tree.
 const packaged = process.env.A11Y_APP_BINARY;
 const app = await electron.launch({
   executablePath: packaged || electronPath, args: packaged ? ['--no-sandbox'] : [path.join(here, '..', 'app', 'main.mjs'), '--no-sandbox'], timeout: 60000,
-  env: { ...process.env, A11Y_APP_TEST: '1', A11Y_NO_SANDBOX: '1', A11Y_RUNS_DIR: runs, A11Y_TEST_PHOTO: photo, A11Y_TEST_SAFESTORAGE: '1' },
+  env: { ...process.env, A11Y_APP_TEST: '1', A11Y_NO_SANDBOX: '1', A11Y_RUNS_DIR: runs, A11Y_TEST_PHOTO: photo, A11Y_TEST_SAFESTORAGE: '1', A11Y_TEST_USERDATA: userData, A11Y_TEST_OLLAMA_URL: aiMock.server.base, A11Y_TEST_REGISTRY_URL: aiMock.server.base },
 });
 const win = await app.firstWindow();
 win.setDefaultTimeout(240000);
@@ -57,9 +61,10 @@ const visibleScreen = () => win.evaluate(() => [...document.querySelectorAll('ma
 const focusedId = () => win.evaluate(() => document.activeElement && document.activeElement.id);
 async function axeCheck(label) {
   await win.evaluate(axeSource);
-  const v = await win.evaluate(async () => (await axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] } })).violations.map((x) => `${x.id} x${x.nodes.length}`));
+  const v = await win.evaluate(async () => (await axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] } })).violations.map((x) => `${x.id} x${x.nodes.length} ${x.nodes.slice(0, 2).map((n) => n.target.join(' ')).join(' ; ')}`));
   check(`${label}: no axe violations`, v.length === 0, v.join(', '));
 }
+const waitConsent = async () => { try { await win.waitForFunction(() => !document.getElementById('screen-consent').hidden, null, { timeout: 30000 }); } catch (e) { console.log('NO CONSENT SCREEN: screen=' + (await visibleScreen()) + ' ai-error=' + JSON.stringify(await win.locator('#ai-error').innerText()) + ' form-error=' + JSON.stringify(await win.locator('#form-error').innerText())); throw e; } };
 const noSideways = async (label) => check(`${label}: no sideways scrolling`, await win.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2));
 
 // ---------- picture text reading (OCR) works inside the app, packaged or not ----------
@@ -109,7 +114,7 @@ check('speech recognition works inside the app (worker, model and runtime are al
 
 // ---------- the page is locked down ----------
 check('the page has no access to Node', (await win.evaluate(() => [typeof require, typeof process, typeof module].join())) === 'undefined,undefined,undefined');
-check('the page can only ask for the named requests', (await win.evaluate(() => Object.keys(window.a11y).sort().join())) === 'aiGet,aiRemoveKey,aiSave,aiTest,attachPhoto,feedbackInfo,getCheckPicture,getChecks,getSession,info,onEvent,openCsv,openFolder,openLink,openReport,readingPage,readingPages,rebuildReport,runs,saveFeedback,savePdf,setCheck,setStep,startAudit,stopAudit,summary');
+check('the page can only ask for the named requests', (await win.evaluate(() => Object.keys(window.a11y).sort().join())) === 'aiGet,aiKeyStatus,aiModels,aiRemoveKey,aiSave,aiTest,attachPhoto,cancelPull,feedbackInfo,getCheckPicture,getChecks,getSession,info,ollamaStatus,onEvent,onPullEvent,openCsv,openFolder,openLink,openReport,pullModel,readingPage,readingPages,rebuildReport,runs,saveFeedback,savePdf,setCheck,setStep,startAudit,stopAudit,summary');
 check('a folder outside the results folder is refused', await win.evaluate(() => window.a11y.openFolder('/etc').then(() => false, () => true)));
 check('a non-web link is refused', (await win.evaluate(() => window.a11y.openLink('file:///etc/passwd'))).ok === false);
 
@@ -134,77 +139,223 @@ check('without the permission tick: asked to confirm, focus on the box',
 await axeCheck('home with errors showing');
 
 
-// ---------- optional AI: settings, test connection, consent (against a stand-in provider, never a real one) ----------
+// ---------- optional AI: choosing where it runs, services, local models, keys, consent (stand-ins only, never a real service) ----------
 {
   const KEY = 'sk-app-SECRET-MARKER-777';
-  const mock = await startMock();
-  const reply = (b) => { const t = JSON.stringify(b); return /indicator_visible/.test(t) ? { indicator_visible: true, reason: 'x' } : /conveyed_by_colour_only/.test(t) ? { conveyed_by_colour_only: false, evidence: '' } : /Pieces of text/i.test(t) ? { items: [] } : /^\{"ok"/.test('') ? { ok: true } : /Reply with exactly/.test(t) ? { ok: true } : { verdict: 'ok', reason: 'x' }; };
+  const reply = (b) => { const t = JSON.stringify(b); return /"colour"|What is the main colour/.test(t) ? { colour: aiMock.colour || 'red' } : (/smiling dog on a beach/.test(t) && !aiMock.lenient) ? { verdict: 'poor', reason: 'does not match' } : /indicator_visible/.test(t) ? { indicator_visible: true, reason: 'x' } : /conveyed_by_colour_only/.test(t) ? { conveyed_by_colour_only: false, evidence: '' } : /Pieces of text/i.test(t) ? { items: [] } : { verdict: 'ok', reason: 'x' }; };
+  const mock = aiMock.server;
   mock.set({ mode: 'ok', reply });
-  check('AI is off by default: the tick box is unticked and nothing is sent', !(await win.isChecked('#use-ai')) && mock.hits === 0);
-  await win.click('#open-ai');
-  await win.waitForFunction(() => !document.getElementById('screen-ai').hidden);
-  check('AI settings screen opens with its heading focused', (await visibleScreen()) === 'screen-ai' && (await focusedId()) === 'h-ai');
-  check('AI settings say plainly that it has not been tested against a real provider', /Not yet verified/.test(await win.locator('#screen-ai .note').innerText()));
-  await axeCheck('AI settings');
-  for (const z of [2, 4]) { await zoom(z); await noSideways(`AI settings at ${z * 100}%`); }
-  await zoom(1);
-  await win.selectOption('#ai-kind', 'openai-compatible');
-  await win.fill('#ai-url', 'not a url');
-  await win.fill('#ai-model', 'm1');
-  await win.click('#ai-form button[type=submit]');
-  check('a bad address is explained and focus goes to it', /http/.test(await win.locator('#ai-url-error').innerText()) && (await focusedId()) === 'ai-url');
-  await win.fill('#ai-url', mock.base);
-  await win.fill('#ai-model', '');
-  await win.click('#ai-form button[type=submit]');
-  check('a missing model name is explained and focus goes to it', /model/i.test(await win.locator('#ai-model-error').innerText()) && (await focusedId()) === 'ai-model');
-  await win.fill('#ai-model', 'm1'); await win.fill('#ai-key', KEY); await win.fill('#ai-in', '3'); await win.fill('#ai-out', '15'); await win.fill('#ai-cap', '1');
-  await win.click('#ai-form button[type=submit]');
-  await win.waitForFunction(() => /^Saved/.test(document.getElementById('ai-message').textContent));
-  check('saving works and the key field is cleared and never shown again', (await win.locator('#ai-message').innerText()).startsWith('Saved') && (await win.inputValue('#ai-key')) === '' && /saved on this computer/.test(await win.locator('#ai-key-hint').innerText()), `message=${JSON.stringify(await win.locator('#ai-message').innerText())} hint=${JSON.stringify(await win.locator('#ai-key-hint').innerText())}`);
   const dataDir = await app.evaluate(({ app: a }) => a.getPath('userData'));
+  const aiDir = path.join(dataDir, 'ai');
   const aiFiles = async (d) => { const out = []; const walk = async (x) => { for (const e of await fs.readdir(x, { withFileTypes: true }).catch(() => [])) { const f = path.join(x, e.name); if (e.isDirectory()) await walk(f); else out.push(f); } }; await walk(d); return out; };
   const contains = async (files, text) => { for (const f of files) if ((await fs.readFile(f)).toString('latin1').includes(text)) return f; return null; };
-  check('the key is not stored in plain text anywhere in the app data folder', (await contains(await aiFiles(path.join(dataDir, 'ai')), KEY)) === null && (await aiFiles(path.join(dataDir, 'ai'))).some((f) => f.endsWith('ai-key.bin')));
-  await win.click('#ai-test');
-  await win.waitForFunction(() => /It worked|did not work/.test(document.getElementById('ai-message').textContent));
-  check('Test the connection makes one request and says what it does and does not show', /It worked/.test(await win.locator('#ai-message').innerText()) && /Only your own run/.test(await win.locator('#ai-message').innerText()) && mock.hits === 1);
-  mock.set({ mode: 'unauthorized' });
-  await win.click('#ai-test');
-  await win.waitForFunction(() => /did not work/.test(document.getElementById('ai-message').textContent));
-  check('a wrong key is explained in plain words on test', /did not accept the key/.test(await win.locator('#ai-message').innerText()));
+  const msg = () => win.locator('#ai-message').innerText();
+  const waitMsg = (re) => win.waitForFunction((r) => new RegExp(r).test(document.getElementById('ai-message').textContent), re.source);
+
+  // an older version left a settings file and a key with no service attached: the key is dropped, the choice is moved across
+  await fs.mkdir(aiDir, { recursive: true });
+  await fs.writeFile(path.join(aiDir, 'ai-settings.json'), JSON.stringify({ kind: 'openai-compatible', baseUrl: `${mock.base}/v1`, model: 'old-model', prices: { inputPerM: 0, outputPerM: 0 }, cap: 1 }));
+  await fs.writeFile(path.join(aiDir, 'ai-key.bin'), 'OLD-KEY-WITH-NO-SERVICE');
+
+  check('AI is off by default: the tick box is unticked and nothing is sent', !(await win.isChecked('#use-ai')) && mock.hits === 0);
+  const hint = await win.locator('#use-ai-hint').innerText();
+  check('home: the text says where the AI can run, that on this computer nothing leaves it, and that an online service gets pictures and text and costs money', /on this computer/.test(hint) && /nothing leaves it/.test(hint) && /online service/.test(hint) && /costs money/.test(hint) && !/paid provider/.test(hint), hint);
+  await win.click('#open-ai');
+  await win.waitForFunction(() => !document.getElementById('screen-ai').hidden);
+  check('AI settings opens with its heading focused, and starts with one clear choice: on this computer, or an online service', (await visibleScreen()) === 'screen-ai' && (await focusedId()) === 'h-ai' && /On this computer/.test(await win.locator('label[for=ai-where-local]').innerText()) && /recommended/.test(await win.locator('label[for=ai-where-local]').innerText()) && /online AI service/.test(await win.locator('label[for=ai-where-online]').innerText()));
+  check('AI settings still say plainly that it has not been tested against every real service', /Not yet verified/.test(await win.locator('#screen-ai .note').innerText()));
+  const localNote = await win.locator('#ai-where-local-note').innerText();
+  check('the local option is described as safer and free of keys and payment, and never as giving better answers', /stay on this computer/.test(localNote) && /No key and no payment/.test(localNote) && /does not give better answers/.test(localNote) && !/\b(better|smarter|more accurate) (than|answers)\b(?! than an online)/.test(localNote.replace('does not give better answers than an online service', '')));
+  check('the old settings were moved across: the choice on this computer is already selected, and the online details are not on the screen', (await win.locator('input[name=aiwhere]:checked').getAttribute('value')) === 'local' && !(await win.locator('#ai-online').isVisible()));
+  await win.evaluate(() => document.querySelectorAll('input[name=aiwhere]').forEach((r) => { r.checked = false; r.dispatchEvent(new Event('change')); }));
+  check('with nothing chosen, neither the local nor the online details are on the screen', !(await win.locator('#ai-online').isVisible()) && !(await win.locator('#ai-local').isVisible()));
+  check('an old key with no service attached was removed with an explanation, and the old settings were moved across as a choice on this computer', /older version/.test(await msg()) && !(await aiFiles(aiDir)).some((f) => f.endsWith('ai-key.bin')) && (await contains(await aiFiles(aiDir), 'OLD-KEY-WITH-NO-SERVICE')) === null);
+  await axeCheck('AI settings, nothing chosen');
+  // keyboard only: from the heading, Tab reaches the first choice, the arrow keys switch between the two choices, and Tab goes on to the next part
+  await win.evaluate(() => document.getElementById('h-ai').focus());
+  await win.keyboard.press('Tab');
+  check('keyboard: from the heading, Tab goes to the first choice (on this computer)', (await focusedId()) === 'ai-where-local');
+  await win.keyboard.press('ArrowDown');
+  check('keyboard: the arrow key moves to the online choice and selects it, and the online steps appear', (await focusedId()) === 'ai-where-online' && await win.isChecked('#ai-where-online') && await win.locator('#ai-online').isVisible());
+  await win.keyboard.press('Tab');
+  check('keyboard: Tab then goes to the service list, the first step of the online choice', (await focusedId()) === 'ai-service');
+  await win.evaluate(() => document.querySelectorAll('input[name=aiwhere]').forEach((r) => { r.checked = false; r.dispatchEvent(new Event('change')); }));
+  await win.click('#ai-form button[type=submit]');
+  await win.waitForFunction(() => !document.getElementById('ai-where-error').hidden);
+  check('saving with no choice asks where the AI should run and focus goes to the first choice', /where the AI should run/.test(await win.locator('#ai-where-error').innerText()) && (await focusedId()) === 'ai-where-local');
+
+  // ---- on this computer ----
+  await win.check('#ai-where-local');
+  await win.waitForFunction(() => !document.getElementById('ai-local-ready').hidden);
+  check('local: it finds Ollama, says so in words, and shows only downloaded models that read pictures (no cloud models, no text-only models) with a plain note about what was left out', /Ollama is running/.test(await win.locator('#ai-local-status').innerText()) && (await win.locator('input[name=ai-local-model]').count()) === 1 && (await win.locator('input[name=ai-local-model]').first().getAttribute('value')) === 'gemma3:4b' && /2 Ollama cloud models are left out/.test(await win.locator('#ai-local-hidden').innerText()) && /1 downloaded model left out because it cannot read pictures/.test(await win.locator('#ai-local-hidden').innerText()), await win.locator('#ai-local-hidden').innerText());
+  const rec = await win.locator('#ai-recommended li').allInnerTexts();
+  check('local: two models to download are shown by name with their size BEFORE any download, the memory they need, and a plain note; the first is the recommended one', rec.length === 2 && rec.every((t) => /\d(\.\d)? GB to download/.test(t) && /Needs about \d+ GB of memory/.test(t)) && /Recommended/.test(rec[0]) && /2\.3 GB to download/.test(rec[0]), rec[0]);
+  check('local: it warns that a computer with no strong graphics card can be slow, and says how much memory and space this one has', /can be slow/.test(await win.locator('#ai-computer').innerText()) && /GB of memory/.test(await win.locator('#ai-computer').innerText()));
+  check('local: no key box, service list or prices are shown (a local model never needs them)', !(await win.locator('#ai-key').isVisible()) && !(await win.locator('#ai-service').isVisible()) && !(await win.locator('#ai-in').isVisible()));
+  await axeCheck('AI settings, on this computer');
+  for (const z of [2, 4]) { await zoom(z); await noSideways(`AI settings on this computer at ${z * 100}%`); }
+  await zoom(1);
+  await win.check('input[name=ai-local-model]');
+  await win.click('#ai-form button[type=submit]');
+  await waitMsg(/^Saved/);
+  const saved1 = JSON.parse(await fs.readFile(path.join(aiDir, 'ai-settings.json'), 'utf8'));
+  check('local: saving stores the choice and the model, and no key of any kind', saved1.where === 'local' && saved1.local.model === 'gemma3:4b' && !(await aiFiles(aiDir)).some((f) => /ai-keys?\.bin$/.test(f)), JSON.stringify(saved1) + ' ' + (await aiFiles(aiDir)).join(','));
+
+  // download with progress and cancel (the stand-in plays the part of Ollama)
+  mock.set({ mode: 'ok', reply, pullStepMs: 3000, ollamaModels: [{ name: 'gemma3:4b', size: 3350000000 }] });
+  await win.click('#ai-recommended li:nth-of-type(2) button');
+  await win.waitForFunction(() => !document.getElementById('ai-pull').hidden && /%\)/.test(document.getElementById('ai-pull-text').textContent));
+  check('download: a progress bar and words (how much of how much) appear, and focus moves to Cancel', /Downloading Qwen/.test(await win.locator('#ai-pull-label').innerText()) && / of 2\.3 GB/.test(await win.locator('#ai-pull-text').innerText()) && (await focusedId()) === 'ai-pull-cancel');
+  check('download: the other Download buttons are disabled while one runs', await win.evaluate(() => [...document.querySelectorAll('#ai-recommended button')].every((b) => b.disabled)));
+  await axeCheck('AI settings, download running');
+  await win.click('#ai-pull-cancel');
+  await win.waitForFunction(() => /stopped/.test(document.getElementById('ai-pull-text').textContent));
+  await win.waitForTimeout(300);
+  check('download: Cancel stops it, says what happens to what was downloaded, and the connection to Ollama really closed', /What was already downloaded is kept/.test(await win.locator('#ai-pull-text').innerText()) && mock.pullAborted === true);
+  mock.set({ mode: 'ok', reply, pullStepMs: 10, ollamaModels: [{ name: 'gemma3:4b', size: 3350000000 }, { name: 'qwen2.5vl:7b', size: 5970000000 }] });
+  await win.waitForFunction(() => [...document.querySelectorAll('#ai-recommended button')].some((b) => !b.disabled));
+  await win.click('#ai-recommended li:nth-of-type(2) button');
+  await win.waitForFunction(() => /is ready/.test(document.getElementById('ai-message').textContent), null, { timeout: 60000 });
+  check('download: it finishes, says the model is ready, shows it in the downloaded list and chooses it', /qwen2\.5vl:7b is ready/.test(await msg()) && (await win.locator('input[name=ai-local-model]:checked').getAttribute('value')) === 'qwen2.5vl:7b');
+  await win.click('#ai-form button[type=submit]'); await waitMsg(/^Saved/);
+
+  // test it: a small picture is sent and no key goes with it
   mock.set({ mode: 'ok', reply });
+  await win.click('#ai-test');
+  await win.waitForFunction(() => /It worked|did not work|did not describe/.test(document.getElementById('ai-message').textContent));
+  const testBody = JSON.stringify(mock.requests.filter((r) => /chat\/completions/.test(r.path)).map((r) => r.body));
+  check('test: it sends one small test picture and says the model can see it, without claiming more', /described the test picture correctly and judged two simple examples correctly/.test(await msg()) && /does not show that its opinions about your pages are good/.test(await msg()) && /image_url/.test(testBody) && /data:image\/png;base64/.test(testBody));
+  aiMock.lenient = true;
+  await win.click('#ai-test');
+  await win.waitForFunction(() => /wrong answer to a simple example/.test(document.getElementById('ai-message').textContent));
+  check('test: a model that accepts a clearly wrong description is warned that its opinions are likely unreliable, and told a larger model may do better', /likely to be unreliable/.test(await msg()) && /larger model usually does better/.test(await msg()));
+  aiMock.lenient = false;
+  check('test: no key header went to the local model', mock.requests.every((r) => !r.headers.authorization));
+  aiMock.colour = 'blue';
+  await win.click('#ai-test');
+  await win.waitForFunction(() => /did not describe/.test(document.getElementById('ai-message').textContent));
+  check('test: a model that cannot describe the test picture is told so in plain words', /may not read pictures well/.test(await msg()));
+  aiMock.colour = 'red';
+
+  // ---- an online service ----
+  await win.check('#ai-where-online');
+  await win.waitForFunction(() => !document.getElementById('ai-online').hidden);
+  check('online: the local panel goes away and the service, key and model steps appear; the address, prices and limit are hidden under Advanced', !(await win.locator('#ai-local').isVisible()) && await win.locator('#ai-service').isVisible() && !(await win.locator('#ai-url').isVisible()) && !(await win.locator('#ai-in').isVisible()) && !(await win.locator('#ai-cap').isVisible()));
+  check('online: services are picked by name (Anthropic, OpenAI, Google, Mistral, OpenRouter, other)', (await win.locator('#ai-service option').allInnerTexts()).join('|') === 'Anthropic (Claude)|OpenAI|Google (Gemini)|Mistral|OpenRouter|Another service');
+  await win.selectOption('#ai-service', 'openai');
+  await win.waitForFunction(() => /No key saved for this service yet/.test(document.getElementById('ai-key-hint').textContent));
+  check('online: the key hint says where to get a key for the chosen service', /OpenAI platform/.test(await win.locator('#ai-key-hint').innerText()));
+  await win.selectOption('#ai-service', 'other');
+  await win.evaluate(() => { document.getElementById('ai-advanced').open = true; });
+  await win.fill('#ai-url', mock.base); await win.press('#ai-url', 'Tab');
+  check('online: under Advanced there is a plain explanation that empty prices mean the spending limit cannot work and requests are limited instead', /cannot count money/.test(await win.locator('#ai-prices-hint').innerText()) && /spending limit below does nothing/.test(await win.locator('#ai-prices-hint').innerText()) && /10 for a Quick check/.test(await win.locator('#ai-prices-hint').innerText()));
+  await axeCheck('AI settings, online with Advanced open');
+  for (const z of [2, 4]) { await zoom(z); await noSideways(`AI settings online at ${z * 100}%`); }
+  await zoom(1);
+  await win.fill('#ai-key', KEY);
+  mock.set({ mode: 'ok', reply });
+  await win.click('#ai-load-models');
+  await win.waitForFunction(() => /models found/.test(document.getElementById('ai-models-status').textContent));
+  const opts = await win.locator('#ai-model-select option').allInnerTexts();
+  check('online: the list of models is fetched from the service and shown to pick from (non-chat models left out)', opts.join('|') === 'm1|m2-vision' && /2 models found/.test(await win.locator('#ai-models-status').innerText()), opts.join('|'));
+  check('online: the key typed was sent to the service as a header only', mock.requests.length >= 1 && mock.requests.every((r) => r.headers.authorization === 'Bearer ' + KEY) && mock.requests.every((r) => !JSON.stringify(r.body || '').includes(KEY)));
+  await win.selectOption('#ai-model-select', 'm2-vision');
+  await win.click('#ai-form button[type=submit]');
+  await waitMsg(/^Saved/);
+  check('online: saving without prices says in plain words that the spending limit cannot count money and requests will limit the check instead', /No prices were entered/.test(await msg()) && /limited by the number of requests/.test(await msg()));
+  const saved2 = JSON.parse(await fs.readFile(path.join(aiDir, 'ai-settings.json'), 'utf8'));
+  check('online: the saved choice holds the service, address and model, empty prices as "not entered" (never 0), and no key', saved2.where === 'online' && saved2.online.service === 'other' && saved2.online.model === 'm2-vision' && saved2.prices.inputPerM === null && saved2.cap === null && (await contains(await aiFiles(aiDir), KEY)) === null && !JSON.stringify(saved2).includes(KEY));
+  check('online: the key is saved encrypted for this service and address', (await aiFiles(aiDir)).some((f) => f.endsWith('ai-keys.bin')) && /already saved/.test(await win.locator('#ai-key-hint').innerText()));
+
+  // a list that cannot be loaded: say why, and let the person type the name
+  mock.set({ mode: 'ok', reply, listMode: 'no-list' });
+  await win.click('#ai-load-models');
+  await win.waitForFunction(() => /does not offer a list/.test(document.getElementById('ai-models-status').textContent));
+  check('online: when there is no list, it says so and offers to type the name instead', await win.locator('#ai-model').isVisible() && /Type the model name/.test(await win.locator('#ai-models-status').innerText()));
+  mock.set({ mode: 'ok', reply, listMode: 'unauthorized' });
+  await win.click('#ai-load-models');
+  await win.waitForFunction(() => /did not accept the key/.test(document.getElementById('ai-models-status').textContent));
+  check('online: a wrong key when loading the list is explained plainly', /did not accept the key/.test(await win.locator('#ai-models-status').innerText()));
+  mock.set({ mode: 'ok', reply });
+
+  // the saved key is tied to its service and address
+  await win.selectOption('#ai-service', 'openai');
+  await win.waitForFunction(() => /No key saved for this service yet/.test(document.getElementById('ai-key-hint').textContent));
+  check('keys: after switching service the old key is not offered for the new one', /No key saved for this service yet/.test(await win.locator('#ai-key-hint').innerText()) && await win.isDisabled('#ai-remove'));
+  await win.check('#ai-model-typed'); await win.fill('#ai-model', 'gpt-4o');
+  await win.click('#ai-form button[type=submit]'); await waitMsg(/^Saved/);
+  const hitsBefore = mock.hits;
   await win.click('#ai-back');
-  check('back returns to the home screen', (await visibleScreen()) === 'screen-home');
-  // asking for AI: a consent screen first, and nothing is sent until the owner agrees
   await win.fill('#address', ADDRESS); await win.check('#consent'); await win.check('#use-ai'); await win.check('#size-quick');
-  await fs.rm(path.join(dataDir, 'ai', 'cache'), { recursive: true, force: true });
-  mock.set({ mode: 'ok', reply });
   await win.click('button[type=submit]');
-  await win.waitForFunction(() => !document.getElementById('screen-consent').hidden);
-  check('ticking AI shows a consent screen first, with what is and is not sent, and the cost as an estimate', (await visibleScreen()) === 'screen-consent' && (await focusedId()) === 'h-consent' && /cropped pictures/.test(await win.locator('#consent-sends').innerText()) && /anything typed into a form/.test(await win.locator('#consent-not').innerText()) && /estimat/i.test(await win.locator('#consent-cost').innerText()), `screen=${await visibleScreen()} error=${JSON.stringify(await win.locator('#ai-error').innerText().catch(() => ''))} form=${JSON.stringify(await win.locator('#form-error').innerText().catch(() => ''))}`);
-  await axeCheck('consent');
+  await win.waitForFunction(() => !document.getElementById('ai-error').hidden);
+  check('keys: starting a check with the new service and no key of its own is refused with a plain reason, and nothing is sent anywhere', /OpenAI key/.test(await win.locator('#ai-error').innerText()) && /never used here/.test(await win.locator('#ai-error').innerText()) && mock.hits === hitsBefore);
+  check('home: the note says which service it is set to and that pictures and text are sent to it', /online service \(OpenAI\)/.test(await win.locator('#use-ai-now').innerText()) && /sent to it/.test(await win.locator('#use-ai-now').innerText()));
+
+  // consent for an online service with no prices
+  await win.click('#open-ai');
+  await win.waitForFunction(() => !document.getElementById('screen-ai').hidden);
+  await win.selectOption('#ai-service', 'other');
+  await win.evaluate(() => { document.getElementById('ai-advanced').open = true; });
+  await win.fill('#ai-url', mock.base); await win.press('#ai-url', 'Tab');
+  await win.waitForFunction(() => /already saved/.test(document.getElementById('ai-key-hint').textContent));
+  await win.click('#ai-load-models');
+  await win.waitForFunction(() => /models found/.test(document.getElementById('ai-models-status').textContent));
+  await win.selectOption('#ai-model-select', 'm1');
+  await win.uncheck('#ai-model-typed');
+  await win.click('#ai-form button[type=submit]'); await waitMsg(/^Saved/);
+  await win.click('#ai-back');
+  await win.fill('#address', ADDRESS); await win.check('#consent'); await win.check('#use-ai'); await win.check('#size-quick');
+  await win.click('button[type=submit]');
+  await waitConsent();
+  const cOnline = await win.locator('#screen-consent').innerText();
+  check('consent (online): it names the service address, says pictures and text are sent over the internet, and says the cost is not estimated because no prices were entered', /sent over the internet to 127\.0\.0\.1/.test(cOnline) && /not estimated, because no prices were entered/.test(cOnline) && /limited to \d+ requests/.test(cOnline), cOnline.slice(0, 300));
+  await axeCheck('consent, online');
   await win.click('#consent-no');
-  await win.waitForTimeout(400);
-  check('saying no goes back and nothing is sent', (await visibleScreen()) === 'screen-home' && mock.hits === 0);
+  await win.waitForFunction(() => !document.getElementById('screen-home').hidden);
+
+  // consent for this computer, then a whole check
+  await win.click('#open-ai');
+  await win.waitForFunction(() => !document.getElementById('screen-ai').hidden);
+  await win.check('#ai-where-local');
+  await win.waitForFunction(() => !document.getElementById('ai-local-ready').hidden);
+  await win.check('input[name=ai-local-model][value="gemma3:4b"]');
+  await win.click('#ai-form button[type=submit]'); await waitMsg(/^Saved/);
+  await win.click('#ai-back');
+  check('home: the note now says it is set to run on this computer so nothing leaves it', /on this computer, so nothing leaves it/.test(await win.locator('#use-ai-now').innerText()));
+  await fs.rm(path.join(aiDir, 'cache'), { recursive: true, force: true });
+  mock.set({ mode: 'ok', reply });
+  await win.fill('#address', ADDRESS); await win.check('#consent'); await win.check('#use-ai'); await win.check('#size-quick');
   await win.click('button[type=submit]');
-  await win.waitForFunction(() => !document.getElementById('screen-consent').hidden);
+  await waitConsent();
+  const cLocal = await win.locator('#screen-consent').innerText();
+  check('consent (local): it says the AI runs on this computer, that nothing is sent over the internet, that no key is used and nothing is paid, and does not talk of a provider or of paying', /runs on this computer/.test(cLocal) && /Nothing is sent over the internet/.test(cLocal) && /No key is used and nothing is paid/.test(cLocal) && /Cost: none/.test(cLocal) && !/provider|estimated cost/i.test(cLocal), cLocal.slice(0, 400));
+  await axeCheck('consent, local');
+  check('consent: nothing was sent before agreeing', mock.requests.filter((r) => /chat\/completions/.test(r.path)).length === 0);
   await win.click('#consent-yes');
   await win.waitForFunction(() => !document.getElementById('screen-results').hidden, null, { timeout: 240000 });
   const lastRun = (await fs.readdir(runs, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => path.join(runs, d.name)).sort().pop();
   const saved = JSON.parse(await fs.readFile(path.join(lastRun, 'results.json'), 'utf8'));
-  check('after agreeing, the AI was used: the run records calls, an estimated cost and the consent', saved.crawl.ai.state === 'on' && saved.crawl.ai.calls > 0 && saved.crawl.ai.calls === mock.hits && saved.crawl.ai.cost >= 0, JSON.stringify(saved.crawl.ai));
-  check('the key is nowhere in the results folder or in what was sent', (await contains(await aiFiles(lastRun), KEY)) === null && mock.requests.every((r) => !JSON.stringify(r.body).includes(KEY)));
-  check('results show the AI section in the report', /What the AI check did/.test(await fs.readFile(path.join(lastRun, 'report.html'), 'utf8')));
+  const chat = mock.requests.filter((r) => /chat\/completions/.test(r.path));
+  check('local run: the AI was used on this computer, it cost nothing, and the run says so', saved.crawl.ai.state === 'on' && saved.crawl.ai.where === 'local' && saved.crawl.ai.provider === 'ollama' && saved.crawl.ai.calls > 0 && saved.crawl.ai.calls === chat.length && saved.crawl.ai.cost === 0 && saved.crawl.ai.cap === null, JSON.stringify(saved.crawl.ai));
+  check('local run: no key or login header was sent to the local model, and no key exists in the results or in what was sent', chat.every((r) => !r.headers.authorization) && (await contains(await aiFiles(lastRun), KEY)) === null && chat.every((r) => !JSON.stringify(r.body).includes(KEY)));
+  const rep = await fs.readFile(path.join(lastRun, 'report.html'), 'utf8');
+  check('local run: the report says it ran on this computer and that nothing was sent over the internet for this step', /What the AI check did/.test(rep) && /running on this computer through Ollama/.test(rep) && /nothing was sent over the internet/.test(rep));
   await win.click('#again');
   await win.uncheck('#use-ai');
   await win.click('#open-ai');
+  await win.waitForFunction(() => !document.getElementById('screen-ai').hidden);
+  await win.check('#ai-where-online'); await win.selectOption('#ai-service', 'other');
+  await win.evaluate(() => { document.getElementById('ai-advanced').open = true; }); await win.fill('#ai-url', mock.base); await win.press('#ai-url', 'Tab');
+  await win.waitForFunction(() => /already saved/.test(document.getElementById('ai-key-hint').textContent));
   await win.click('#ai-remove');
-  check('Remove my saved key removes it', (await contains(await aiFiles(path.join(dataDir, 'ai')), 'x')) === null || !(await aiFiles(path.join(dataDir, 'ai'))).some((f) => f.endsWith('ai-key.bin')));
+  await waitMsg(/removed/);
+  check('Remove my saved key removes it for that service only', !(await aiFiles(aiDir)).some((f) => f.endsWith('ai-keys.bin')) && /No key saved for this service yet/.test(await win.locator('#ai-key-hint').innerText()));
   await win.click('#ai-back');
-  await mock.close();
   await win.fill('#address', ''); await win.uncheck('#consent'); await win.check('#size-standard');
 }
 
+if (process.env.A11Y_APP_ONLY_AI) { await app.close(); await aiMock.server.close(); server.close(); console.log(`\nApp eval (AI screens only): ${total - fails} of ${total} checks passed.`); process.exit(fails ? 1 : 0); }
 
 // ---------- alpha: version shown everywhere, and the feedback file ----------
 {
@@ -262,7 +413,7 @@ await win.keyboard.type(ADDRESS);
 await win.keyboard.press('Tab');                       // into the size choices (on the checked one)
 await win.keyboard.press('ArrowUp');                   // Standard -> Quick
 check('arrow keys change the size to Quick', await win.evaluate(() => document.getElementById('size-quick').checked));
-check('the time estimate follows the choice', (await win.locator('#estimate').innerText()).includes('few minutes'));
+check('the time estimate follows the choice', (await win.locator('#estimate').innerText()).includes('few minutes'), JSON.stringify(await win.evaluate(() => ({ est: document.getElementById('estimate').textContent, checked: document.querySelector('input[name=size]:checked').value }))));
 await win.keyboard.press('Tab');
 check('next Tab stop is the permission box', (await focusedId()) === 'consent');
 await win.keyboard.press('Space');
@@ -529,7 +680,9 @@ await win.waitForTimeout(500);
 check('the window cannot be navigated away from the app', (await win.evaluate(() => location.protocol)) === 'file:');
 
 await app.close();
+await aiMock.server.close();
 server.close();
 await fs.rm(runs, { recursive: true, force: true });
+await fs.rm(userData, { recursive: true, force: true });
 console.log(`\nApp eval: ${total - fails} of ${total} checks passed.`);
 process.exit(fails ? 1 : 0);
